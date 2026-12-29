@@ -1,0 +1,278 @@
+import { useCallback, useEffect, useState } from "react";
+import { ErrorBanner, KV, SectionLabel, formatCentavos } from "../../components/Ui";
+import { extractErrorMessage, type BusinessDetail } from "../../ipc/business";
+import { getDashboardSummary, type DashboardSummary } from "../../ipc/reports";
+
+interface DashboardScreenProps {
+  detail: BusinessDetail;
+  onNewSale: () => void;
+  onOpenSale: (saleId: number) => void;
+  onOpenCashBank: () => void;
+  onOpenInventory: () => void;
+  onOpenReports: () => void;
+  onOpenBackup?: () => void;
+}
+
+export function DashboardScreen({
+  detail,
+  onNewSale,
+  onOpenSale,
+  onOpenCashBank,
+  onOpenInventory,
+  onOpenReports,
+  onOpenBackup,
+}: DashboardScreenProps) {
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await getDashboardSummary(detail.business.id);
+      setSummary(data);
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [detail.business.id]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const currency = detail.settings.currency;
+  const totalBalance = summary
+    ? summary.totalBalanceCentavos
+    : detail.accounts.reduce((sum, a) => sum + a.balanceCentavos, 0);
+  const balances = summary ? summary.balances : detail.accounts;
+
+  return (
+    <div className="screen-pad stack-12">
+      <ErrorBanner message={error} />
+
+      <div
+        style={{
+          background: "#0B1D40",
+          color: "#FFFFFF",
+          borderRadius: 16,
+          padding: 16,
+          display: "grid",
+          gap: 12,
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+          <div>
+            <div style={{ fontSize: 12, opacity: 0.78 }}>Today&apos;s sales</div>
+            <div style={{ fontSize: 30, fontWeight: 800, marginTop: 2, fontVariantNumeric: "tabular-nums" }}>
+              {formatCentavos(summary?.todaySalesCentavos ?? 0, currency)}
+            </div>
+            <div style={{ fontSize: 12, opacity: 0.75, marginTop: 2 }}>
+              {summary?.todaySalesCount ?? 0} sale{(summary?.todaySalesCount ?? 0) === 1 ? "" : "s"} today
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onNewSale}
+            style={{
+              background: "#FFC501",
+              color: "#0B1D40",
+              border: "none",
+              borderRadius: 12,
+              padding: "10px 14px",
+              fontWeight: 800,
+              fontSize: 13,
+              cursor: "pointer",
+            }}
+          >
+            + New sale
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: 10,
+            paddingTop: 12,
+            borderTop: "1px solid rgba(255,255,255,0.16)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={onOpenReports}
+            style={{
+              background: "transparent",
+              border: "none",
+              padding: 0,
+              textAlign: "left",
+              color: "inherit",
+              cursor: "pointer",
+            }}
+          >
+            <div style={{ fontSize: 11, opacity: 0.72 }}>This month&apos;s sales</div>
+            <div style={{ fontSize: 16, fontWeight: 700, marginTop: 2, fontVariantNumeric: "tabular-nums" }}>
+              {formatCentavos(summary?.monthSalesCentavos ?? 0, currency)}
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenReports}
+            style={{
+              background: "transparent",
+              border: "none",
+              padding: 0,
+              textAlign: "left",
+              color: "inherit",
+              cursor: "pointer",
+            }}
+          >
+            <div style={{ fontSize: 11, opacity: 0.72 }}>This month&apos;s tubo</div>
+            <div
+              style={{
+                fontSize: 16,
+                fontWeight: 700,
+                marginTop: 2,
+                color: "#FFC501",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {formatCentavos(summary?.monthNetProfitCentavos ?? 0, currency)}
+            </div>
+          </button>
+        </div>
+      </div>
+
+      {summary?.backupOverdue && onOpenBackup ? (
+        <div
+          className="card"
+          style={{
+            padding: "12px 14px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 10,
+            borderColor: "#FFC501",
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13 }}>Backup reminder</div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+              {summary.lastBackupAt
+                ? `Last backup: ${summary.lastBackupAt.slice(0, 10)}`
+                : "You have not saved a backup yet."}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="chip"
+            onClick={onOpenBackup}
+            style={{ fontWeight: 700 }}
+          >
+            Back up
+          </button>
+        </div>
+      ) : null}
+
+      <div>
+        <SectionLabel>Balances</SectionLabel>
+        <div className="card">
+          {balances.map((acc) => (
+            <button
+              key={acc.id}
+              type="button"
+              className="row-btn"
+              onClick={onOpenCashBank}
+              style={{ justifyContent: "space-between" }}
+            >
+              <span style={{ fontWeight: 500 }}>{acc.name}</span>
+              <span style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+                {formatCentavos(acc.balanceCentavos, currency)}
+              </span>
+            </button>
+          ))}
+          <KV k="Total" v={formatCentavos(totalBalance, currency)} strong />
+        </div>
+      </div>
+
+      <div>
+        <SectionLabel>Inventory</SectionLabel>
+        <div className="card">
+          <button
+            type="button"
+            className="row-btn"
+            onClick={onOpenInventory}
+            style={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 8, textAlign: "left", width: "100%" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, width: "100%" }}>
+              <span>Inventory value at cost</span>
+              <span style={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
+                {formatCentavos(summary?.inventoryValueCentavos ?? 0, currency)}
+              </span>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <span
+                className={(summary?.outOfStockCount ?? 0) > 0 ? "status-badge danger" : "status-badge"}
+              >
+                {summary?.outOfStockCount ?? 0} out of stock
+              </span>
+              <span
+                className={(summary?.lowStockCount ?? 0) > 0 ? "status-badge warn" : "status-badge"}
+              >
+                {summary?.lowStockCount ?? 0} low stock
+              </span>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <SectionLabel>Latest sales</SectionLabel>
+        <div className="card">
+          {loading ? (
+            <div style={{ padding: 14 }} className="muted">
+              Loading dashboard...
+            </div>
+          ) : !summary || summary.recentSales.length === 0 ? (
+            <div style={{ padding: 18, textAlign: "center" }}>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>No sales yet</div>
+              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                Record your first sale to see totals and tubo here.
+              </div>
+            </div>
+          ) : (
+            summary.recentSales.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className="row-btn"
+                onClick={() => onOpenSale(s.id)}
+                style={{ justifyContent: "space-between", alignItems: "center" }}
+              >
+                <div style={{ textAlign: "left" }}>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>
+                    Sale #{s.receiptNo}
+                    {s.itemsPreview ? ` · ${s.itemsPreview}` : ""}
+                  </div>
+                  <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                    {s.localDate} · {s.itemCount} item{s.itemCount === 1 ? "" : "s"}
+                  </div>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
+                    {formatCentavos(s.totalCentavos, currency)}
+                  </div>
+                  {s.status === "voided" ? (
+                    <span className="status-badge">Voided</span>
+                  ) : null}
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

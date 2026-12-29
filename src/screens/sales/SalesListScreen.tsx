@@ -1,0 +1,137 @@
+import { useCallback, useEffect, useState } from "react";
+import { ErrorBanner, Note, SectionLabel, formatCentavos } from "../../components/Ui";
+import { extractErrorMessage } from "../../ipc/business";
+import { getSalesList, type SaleSummary } from "../../ipc/sales";
+
+export function SalesListScreen({
+  businessId,
+  currency,
+  onNewSale,
+  onOpenSale,
+}: {
+  businessId: number;
+  currency: string;
+  onNewSale: () => void;
+  onOpenSale: (saleId: number) => void;
+}) {
+  const [sales, setSales] = useState<SaleSummary[]>([]);
+  const [months, setMonths] = useState<string[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [search, setSearch] = useState("");
+  const [month, setMonth] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(
+    async (offset = 0, append = false) => {
+      setLoading(true);
+      setError("");
+      try {
+        const res = await getSalesList(businessId, { search, month, limit: 40, offset });
+        setSales((prev) => (append ? [...prev, ...res.sales] : res.sales));
+        setMonths(res.months);
+        setHasMore(res.hasMore);
+      } catch (err) {
+        setError(extractErrorMessage(err));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [businessId, search, month]
+  );
+
+  useEffect(() => {
+    void load(0, false);
+  }, [load]);
+
+  return (
+    <div className="screen-pad">
+      <button type="button" className="big-btn primary" onClick={onNewSale}>
+        + Record a sale
+      </button>
+
+      <ErrorBanner message={error} />
+
+      <div style={{ marginTop: 12 }}>
+        <input
+          className="field-input"
+          type="search"
+          value={search}
+          placeholder="Search receipt #, product, or note..."
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+
+      {months.length > 0 ? (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+          <button
+            type="button"
+            className={month === "" ? "chip active" : "chip"}
+            onClick={() => setMonth("")}
+          >
+            All months
+          </button>
+          {months.map((m) => (
+            <button
+              key={m}
+              type="button"
+              className={month === m ? "chip active" : "chip"}
+              onClick={() => setMonth(m)}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <SectionLabel>Sales ({sales.length})</SectionLabel>
+
+      {sales.length === 0 && !loading ? (
+        <Note>
+          {search || month
+            ? "No sales match this filter."
+            : "No sales recorded yet. Tap '+ Record a sale' to log your first sale."}
+        </Note>
+      ) : (
+        <div className="card">
+          {sales.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className="row-btn"
+              onClick={() => onOpenSale(s.id)}
+              style={s.status === "voided" ? { opacity: 0.6 } : undefined}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600 }}>
+                  #{s.receiptNo} · {s.itemsPreview || String(s.itemCount) + " item(s)"}
+                </div>
+                <div className="muted">
+                  {s.localDate}
+                  {s.status === "voided"
+                    ? " · VOIDED"
+                    : " · Tubo " + formatCentavos(s.profitCentavos, currency)}
+                </div>
+              </div>
+              <div style={{ fontWeight: 700, whiteSpace: "nowrap" }}>
+                {formatCentavos(s.totalCentavos, currency)}
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {hasMore ? (
+        <button
+          type="button"
+          className="big-btn"
+          style={{ marginTop: 12 }}
+          disabled={loading}
+          onClick={() => void load(sales.length, true)}
+        >
+          {loading ? "Loading..." : "Load more sales"}
+        </button>
+      ) : null}
+    </div>
+  );
+}

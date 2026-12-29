@@ -1,0 +1,35 @@
+[package]
+name = "ate_anne"
+version = "1.0.0"
+description = "Ate Anne — offline multi-business sales and inventory tracker"
+authors = ["Rj Cabarong"]
+license = "MIT"
+repository = "https://github.com/rj-cc/ate-anne"
+edition = "2021"
+
+[lib]
+name = "ate_anne_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite_migration = "2.9"
+sha2 = "0.10"
+chrono = { version = "0.4", features = ["clock"] }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

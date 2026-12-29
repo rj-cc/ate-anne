@@ -1,0 +1,41 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+out/
+src-tauri/target/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/build/
+src-tauri/gen/android/local.properties
+*.apk
+*.aab
+*.apks
+
+# Signing keys & secrets (never commit!)
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+.env
+.env.*
+
+# Databases, exports, backups, and personal spreadsheets
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.csv
+*.xlsx
+*.xls
+backups/
+exports/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

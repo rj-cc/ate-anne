@@ -1,0 +1,482 @@
+use crate::domain::money::Centavos;
+use crate::error::{AppError, AppResult};
+use crate::storage::reports::{self, DashboardSummary, ReportSummary};
+use chrono::Local;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvExportResult {
+    pub file_path: String,
+    pub file_name: String,
+    pub row_count: usize,
+    pub csv_text: String,
+}
+
+pub fn get_dashboard_summary(
+    conn: &Connection,
+    business_id: i64,
+    today_override: Option<&str>,
+) -> AppResult<DashboardSummary> {
+    let today = match today_override {
+        Some(t) if t.len() == 10 => t.to_string(),
+        _ => Local::now().format("%Y-%m-%d").to_string(),
+    };
+    let month_prefix = today[0..7].to_string();
+    reports::query_dashboard_summary(conn, business_id, &today, &month_prefix)
+}
+
+pub fn get_report_summary(
+    conn: &Connection,
+    business_id: i64,
+    from_date: &str,
+    to_date: &str,
+) -> AppResult<ReportSummary> {
+    if from_date.len() != 10 || to_date.len() != 10 {
+        return Err(AppError::Validation("Dates must be YYYY-MM-DD.".into()));
+    }
+    if from_date > to_date {
+        return Err(AppError::Validation(
+            "Start date must be on or before end date.".into(),
+        ));
+    }
+    reports::query_report_summary(conn, business_id, from_date, to_date)
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
+}
+
+fn csv_row(fields: &[String]) -> String {
+    fields
+        .iter()
+        .map(|f| csv_escape(f))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn fmt_php_decimal(centavos: Centavos) -> String {
+    let neg = centavos < 0;
+    let abs = centavos.unsigned_abs();
+    let whole = abs / 100;
+    let frac = abs % 100;
+    if neg {
+        format!("-{whole}.{frac:02}")
+    } else {
+        format!("{whole}.{frac:02}")
+    }
+}
+
+fn slugify(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        "business".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn export_business_csv(
+    conn: &Connection,
+    data_dir: &Path,
+    business_id: i64,
+    dataset: &str,
+    from_date: Option<&str>,
+    to_date: Option<&str>,
+) -> AppResult<CsvExportResult> {
+    let biz_name: String = conn
+        .query_row(
+            "SELECT name FROM businesses WHERE id = ?1",
+            params![business_id],
+            |row| row.get(0),
+        )
+        .map_err(|_| AppError::NotFound("Business not found.".into()))?;
+
+    let from = from_date.unwrap_or("0000-01-01");
+    let to = to_date.unwrap_or("9999-12-31");
+
+    let mut lines: Vec<String> = Vec::new();
+    let row_count: usize;
+
+    match dataset {
+        "sales" => {
+            lines.push(csv_row(&[
+                "Receipt #".into(),
+                "Date".into(),
+                "Status".into(),
+                "Subtotal".into(),
+                "Discount".into(),
+                "Total".into(),
+                "COGS".into(),
+                "Gross Profit".into(),
+                "Note".into(),
+            ]));
+            let mut stmt = conn.prepare(
+                "SELECT s.receipt_no, s.local_date, s.status, s.subtotal_centavos, s.discount_centavos,
+                        s.total_centavos, COALESCE(sic.cogs, 0), s.note
+                 FROM sales s
+                 LEFT JOIN (
+                     SELECT sale_id, SUM(cogs_centavos) AS cogs
+                     FROM sale_items
+                     WHERE business_id = ?1
+                     GROUP BY sale_id
+                 ) sic ON sic.sale_id = s.id
+                 WHERE s.business_id = ?1 AND s.local_date >= ?2 AND s.local_date <= ?3
+                 ORDER BY s.local_date DESC, s.id DESC",
+            )?;
+            let mut rows = stmt.query(params![business_id, from, to])?;
+            let mut n = 0;
+            while let Some(r) = rows.next()? {
+                let total: i64 = r.get(5)?;
+                let cogs: i64 = r.get(6)?;
+                lines.push(csv_row(&[
+                    r.get::<_, i64>(0)?.to_string(),
+                    r.get(1)?,
+                    r.get(2)?,
+                    fmt_php_decimal(r.get(3)?),
+                    fmt_php_decimal(r.get(4)?),
+                    fmt_php_decimal(total),
+                    fmt_php_decimal(cogs),
+                    fmt_php_decimal(total - cogs),
+                    r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                ]));
+                n += 1;
+            }
+            row_count = n;
+        }
+        "sale_items" => {
+            lines.push(csv_row(&[
+                "Receipt #".into(),
+                "Date".into(),
+                "Status".into(),
+                "Item".into(),
+                "Qty".into(),
+                "Unit Price".into(),
+                "Discount Share".into(),
+                "Line Net".into(),
+                "Cost".into(),
+                "Line Profit".into(),
+            ]));
+            let mut stmt = conn.prepare(
+                "SELECT s.receipt_no, s.local_date, s.status, p.name, si.qty,
+                        si.unit_price_centavos, si.discount_share_centavos,
+                        (si.line_total_centavos - si.discount_share_centavos), si.cogs_centavos
+                 FROM sale_items si
+                 JOIN sales s ON s.business_id = si.business_id AND s.id = si.sale_id
+                 JOIN products p ON p.business_id = si.business_id AND p.id = si.product_id
+                 WHERE s.business_id = ?1 AND s.local_date >= ?2 AND s.local_date <= ?3
+                 ORDER BY s.local_date DESC, s.id DESC, si.id ASC",
+            )?;
+            let mut rows = stmt.query(params![business_id, from, to])?;
+            let mut n = 0;
+            while let Some(r) = rows.next()? {
+                let net: i64 = r.get(7)?;
+                let cost: i64 = r.get(8)?;
+                lines.push(csv_row(&[
+                    r.get::<_, i64>(0)?.to_string(),
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get::<_, i64>(4)?.to_string(),
+                    fmt_php_decimal(r.get(5)?),
+                    fmt_php_decimal(r.get(6)?),
+                    fmt_php_decimal(net),
+                    fmt_php_decimal(cost),
+                    fmt_php_decimal(net - cost),
+                ]));
+                n += 1;
+            }
+            row_count = n;
+        }
+        "products" => {
+            lines.push(csv_row(&[
+                "Item".into(),
+                "Category".into(),
+                "SKU".into(),
+                "Unit".into(),
+                "Default Price".into(),
+                "Stock Qty".into(),
+                "Stock Value".into(),
+                "Avg Cost".into(),
+                "Status".into(),
+            ]));
+            let mut stmt = conn.prepare(
+                "SELECT p.name, c.name, p.sku, p.unit, p.default_price_centavos, p.stock_qty, p.stock_value_centavos, CASE WHEN p.archived_at IS NULL THEN 'active' ELSE 'archived' END
+                 FROM products p
+                 LEFT JOIN categories c ON c.business_id = p.business_id AND c.id = p.category_id
+                 WHERE p.business_id = ?1
+                 ORDER BY p.name ASC",
+            )?;
+            let mut rows = stmt.query(params![business_id])?;
+            let mut n = 0;
+            while let Some(r) = rows.next()? {
+                let qty: i64 = r.get(5)?;
+                let val: i64 = r.get(6)?;
+                let avg = if qty > 0 { val / qty } else { 0 };
+                lines.push(csv_row(&[
+                    r.get(0)?,
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    fmt_php_decimal(r.get(4)?),
+                    qty.to_string(),
+                    fmt_php_decimal(val),
+                    fmt_php_decimal(avg),
+                    r.get(7)?,
+                ]));
+                n += 1;
+            }
+            row_count = n;
+        }
+        "stock_movements" => {
+            lines.push(csv_row(&[
+                "Date".into(),
+                "Item".into(),
+                "Type".into(),
+                "Qty Delta".into(),
+                "Cost Delta".into(),
+                "Note".into(),
+            ]));
+            let mut stmt = conn.prepare(
+                "SELECT sm.local_date, p.name, sm.movement_type, sm.qty_delta, sm.value_delta_centavos, sm.note
+                 FROM stock_movements sm
+                 JOIN products p ON p.business_id = sm.business_id AND p.id = sm.product_id
+                 WHERE sm.business_id = ?1 AND sm.local_date >= ?2 AND sm.local_date <= ?3
+                 ORDER BY sm.local_date DESC, sm.id DESC",
+            )?;
+            let mut rows = stmt.query(params![business_id, from, to])?;
+            let mut n = 0;
+            while let Some(r) = rows.next()? {
+                lines.push(csv_row(&[
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get::<_, i64>(3)?.to_string(),
+                    fmt_php_decimal(r.get(4)?),
+                    r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                ]));
+                n += 1;
+            }
+            row_count = n;
+        }
+        "money_entries" => {
+            lines.push(csv_row(&[
+                "Date".into(),
+                "Account".into(),
+                "Type".into(),
+                "Amount".into(),
+                "Reference".into(),
+            ]));
+            let mut stmt = conn.prepare(
+                "SELECT m.local_date, a.name, m.entry_type, m.amount_centavos,
+                        COALESCE(m.ref_table || '#' || m.ref_id, '')
+                 FROM money_entries m
+                 JOIN accounts a ON a.business_id = m.business_id AND a.id = m.account_id
+                 WHERE m.business_id = ?1 AND m.local_date >= ?2 AND m.local_date <= ?3
+                 ORDER BY m.local_date DESC, m.id DESC",
+            )?;
+            let mut rows = stmt.query(params![business_id, from, to])?;
+            let mut n = 0;
+            while let Some(r) = rows.next()? {
+                lines.push(csv_row(&[
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    fmt_php_decimal(r.get(3)?),
+                    r.get(4)?,
+                ]));
+                n += 1;
+            }
+            row_count = n;
+        }
+        "expenses" => {
+            lines.push(csv_row(&[
+                "Date".into(),
+                "Category".into(),
+                "Description".into(),
+                "Account".into(),
+                "Amount".into(),
+                "Source".into(),
+                "Status".into(),
+            ]));
+            let mut stmt = conn.prepare(
+                "SELECT e.local_date, e.category, e.description, a.name, e.amount_centavos, e.source, e.status
+                 FROM expenses e
+                 JOIN accounts a ON a.business_id = e.business_id AND a.id = e.account_id
+                 WHERE e.business_id = ?1 AND e.local_date >= ?2 AND e.local_date <= ?3
+                 ORDER BY e.local_date DESC, e.id DESC",
+            )?;
+            let mut rows = stmt.query(params![business_id, from, to])?;
+            let mut n = 0;
+            while let Some(r) = rows.next()? {
+                lines.push(csv_row(&[
+                    r.get(0)?,
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    r.get(3)?,
+                    fmt_php_decimal(r.get(4)?),
+                    r.get(5)?,
+                    r.get(6)?,
+                ]));
+                n += 1;
+            }
+            row_count = n;
+        }
+        "owner_entries" => {
+            lines.push(csv_row(&[
+                "Date".into(),
+                "Direction".into(),
+                "Account".into(),
+                "Amount".into(),
+                "Tag".into(),
+                "Note".into(),
+                "Status".into(),
+            ]));
+            let mut stmt = conn.prepare(
+                "SELECT o.local_date, o.direction, a.name, o.amount_centavos, o.tag, o.note, o.status
+                 FROM owner_entries o
+                 JOIN accounts a ON a.business_id = o.business_id AND a.id = o.account_id
+                 WHERE o.business_id = ?1 AND o.local_date >= ?2 AND o.local_date <= ?3
+                 ORDER BY o.local_date DESC, o.id DESC",
+            )?;
+            let mut rows = stmt.query(params![business_id, from, to])?;
+            let mut n = 0;
+            while let Some(r) = rows.next()? {
+                lines.push(csv_row(&[
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    fmt_php_decimal(r.get(3)?),
+                    r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    r.get(6)?,
+                ]));
+                n += 1;
+            }
+            row_count = n;
+        }
+        "stock_ins" => {
+            lines.push(csv_row(&[
+                "Date".into(),
+                "Account".into(),
+                "Lines Total".into(),
+                "Shipping".into(),
+                "Total".into(),
+                "Supplier / Note".into(),
+                "Status".into(),
+            ]));
+            let mut stmt = conn.prepare(
+                "SELECT si.local_date, a.name, si.lines_total_centavos, si.shipping_centavos,
+                        si.total_centavos, si.supplier_note, si.status
+                 FROM stock_ins si
+                 JOIN accounts a ON a.business_id = si.business_id AND a.id = si.account_id
+                 WHERE si.business_id = ?1 AND si.local_date >= ?2 AND si.local_date <= ?3
+                 ORDER BY si.local_date DESC, si.id DESC",
+            )?;
+            let mut rows = stmt.query(params![business_id, from, to])?;
+            let mut n = 0;
+            while let Some(r) = rows.next()? {
+                lines.push(csv_row(&[
+                    r.get(0)?,
+                    r.get(1)?,
+                    fmt_php_decimal(r.get(2)?),
+                    fmt_php_decimal(r.get(3)?),
+                    fmt_php_decimal(r.get(4)?),
+                    r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    r.get(6)?,
+                ]));
+                n += 1;
+            }
+            row_count = n;
+        }
+        "report_summary" => {
+            let summary = reports::query_report_summary(conn, business_id, from, to)?;
+            lines.push(csv_row(&["Metric".into(), "Value".into()]));
+            let rows_data = vec![
+                (
+                    "Period",
+                    format!("{} to {}", summary.from_date, summary.to_date),
+                ),
+                ("Sales Count", summary.sales_count.to_string()),
+                ("Total Sales", fmt_php_decimal(summary.sales_total_centavos)),
+                ("Cost of Goods Sold", fmt_php_decimal(summary.cogs_centavos)),
+                (
+                    "Gross Profit",
+                    fmt_php_decimal(summary.gross_profit_centavos),
+                ),
+                ("Expenses", fmt_php_decimal(summary.expenses_centavos)),
+                (
+                    "Damaged / Lost",
+                    fmt_php_decimal(summary.damaged_lost_centavos),
+                ),
+                (
+                    "Net Profit (Tubo)",
+                    fmt_php_decimal(summary.net_profit_centavos),
+                ),
+                (
+                    "Stock Buys (non-profit)",
+                    fmt_php_decimal(summary.stock_buys_centavos),
+                ),
+                (
+                    "Owner Withdrawals (non-profit)",
+                    fmt_php_decimal(summary.owner_withdrawals_centavos),
+                ),
+                (
+                    "Owner Contributions (non-profit)",
+                    fmt_php_decimal(summary.owner_contributions_centavos),
+                ),
+                (
+                    "Transfers (non-profit)",
+                    fmt_php_decimal(summary.transfers_total_centavos),
+                ),
+                (
+                    "Transfer Fees (included in Expenses)",
+                    fmt_php_decimal(summary.transfer_fees_centavos),
+                ),
+            ];
+            row_count = rows_data.len();
+            for (k, v) in rows_data {
+                lines.push(csv_row(&[k.to_string(), v]));
+            }
+        }
+        other => {
+            return Err(AppError::Validation(format!(
+                "Unknown export dataset: {other}"
+            )));
+        }
+    }
+
+    // UTF-8 BOM + CRLF for Excel / Sheets compatibility
+    let mut csv_text = String::from("﻿");
+    csv_text.push_str(&lines.join("\r\n"));
+    csv_text.push_str("\r\n");
+
+    let export_dir = data_dir.join("exports");
+    fs::create_dir_all(&export_dir)?;
+    let ts = Local::now().format("%Y%m%d-%H%M%S");
+    let file_name = format!("{}-{}-{}.csv", slugify(&biz_name), dataset, ts);
+    let file_path = export_dir.join(&file_name);
+    fs::write(&file_path, csv_text.as_bytes())?;
+
+    Ok(CsvExportResult {
+        file_path: file_path.to_string_lossy().to_string(),
+        file_name,
+        row_count,
+        csv_text,
+    })
+}

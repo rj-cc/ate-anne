@@ -1,0 +1,11 @@
+# Normalize text files; keep scripts LF so they run when the repo is checked out on Windows.
+* text=auto
+*.sh text eol=lf
+*.mjs text eol=lf
+gradlew text eol=lf
+*.bat text eol=crlf
+
+# Binary assets
+*.png binary
+*.jar binary
+*.ico binary

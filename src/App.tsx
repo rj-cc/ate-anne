@@ -1,0 +1,687 @@
+import { useCallback, useEffect, useState } from "react";
+import appIcon from "./assets/app-icon.png";
+import { BusinessFormModal, type BusinessFormValues } from "./components/BusinessFormModal";
+import { ModalSheet, useSubmitLock } from "./components/Ui";
+import { cancelStagedBackup, pickBackupFile, restoreBackup } from "./ipc/backup";
+import {
+  archiveBusiness,
+  createBusiness,
+  extractErrorMessage,
+  getStartupState,
+  listBusinesses,
+  restoreBusiness,
+  setAppTheme,
+  switchBusiness,
+  updateBusiness,
+  type Business,
+  type BusinessDetail,
+} from "./ipc/business";
+import { BackupScreen } from "./screens/backup/BackupScreen";
+import { BusinessesScreen } from "./screens/businesses/BusinessesScreen";
+import { DashboardScreen } from "./screens/dashboard/DashboardScreen";
+import { CashBankScreen } from "./screens/finance/CashBankScreen";
+import { ExpensesScreen } from "./screens/finance/ExpensesScreen";
+import { OwnerMoneyScreen } from "./screens/finance/OwnerMoneyScreen";
+import { StockInDetailScreen } from "./screens/finance/StockInDetailScreen";
+import { StockInScreen } from "./screens/finance/StockInScreen";
+import { InventoryScreen } from "./screens/inventory/InventoryScreen";
+import { ProductDetailScreen } from "./screens/inventory/ProductDetailScreen";
+import { MoreScreen } from "./screens/more/MoreScreen";
+import { PickerScreen } from "./screens/picker/PickerScreen";
+import { ReportsScreen } from "./screens/reports/ReportsScreen";
+import { NewSaleScreen } from "./screens/sales/NewSaleScreen";
+import { SaleDetailScreen } from "./screens/sales/SaleDetailScreen";
+import { SalesListScreen } from "./screens/sales/SalesListScreen";
+import { SettingsScreen } from "./screens/settings/SettingsScreen";
+
+type Screen =
+  | "picker"
+  | "dashboard"
+  | "sales"
+  | "newSale"
+  | "saleDetail"
+  | "inventory"
+  | "productDetail"
+  | "stockIn"
+  | "stockInDetail"
+  | "cashBank"
+  | "expenses"
+  | "ownerMoney"
+  | "reports"
+  | "more"
+  | "businesses"
+  | "settings"
+  | "backup";
+
+type Tab = "dashboard" | "sales" | "inventory" | "reports" | "more";
+
+const TABS: [Tab, string][] = [
+  ["dashboard", "Dashboard"],
+  ["sales", "Sales"],
+  ["inventory", "Inventory"],
+  ["reports", "Reports"],
+  ["more", "More"],
+];
+
+const TITLES: Record<Screen, string> = {
+  picker: "",
+  dashboard: "Dashboard",
+  sales: "Sales",
+  newSale: "New sale",
+  saleDetail: "Sale details",
+  inventory: "Inventory",
+  productDetail: "Product details",
+  stockIn: "Stock in",
+  stockInDetail: "Stock buy details",
+  cashBank: "Cash and Bank",
+  expenses: "Business expenses",
+  ownerMoney: "Owner money",
+  reports: "Reports",
+  more: "More",
+  businesses: "Business management",
+  settings: "Business Settings",
+  backup: "Backup & Integrity",
+};
+
+const BACK_TO: Partial<Record<Screen, Screen>> = {
+  newSale: "sales",
+  saleDetail: "sales",
+  productDetail: "inventory",
+  stockIn: "inventory",
+  stockInDetail: "cashBank",
+  cashBank: "more",
+  expenses: "more",
+  ownerMoney: "more",
+  businesses: "more",
+  settings: "more",
+  backup: "more",
+};
+
+function tabFor(screen: Screen): Tab | null {
+  if (screen === "picker") return null;
+  if (screen === "dashboard") return "dashboard";
+  if (screen === "sales" || screen === "newSale" || screen === "saleDetail") return "sales";
+  if (screen === "inventory" || screen === "productDetail" || screen === "stockIn") return "inventory";
+  if (screen === "reports") return "reports";
+  return "more";
+}
+
+function applyResolvedTheme(pref: "system" | "light" | "dark") {
+  const prefersDark =
+    typeof window !== "undefined" &&
+    window.matchMedia &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const resolved = pref === "system" ? (prefersDark ? "dark" : "light") : pref;
+  document.documentElement.dataset.theme = resolved;
+}
+
+export default function App() {
+  const [loading, setLoading] = useState(true);
+  const { busy, runLocked } = useSubmitLock();
+  const [pickerNotice, setPickerNotice] = useState("");
+  const [pickerRestore, setPickerRestore] = useState<{
+    stagedPath: string;
+    displayName: string;
+    businessesCount: number | null;
+  } | null>(null);
+  const [error, setError] = useState("");
+  const [modalError, setModalError] = useState("");
+
+  const [screen, setScreen] = useState<Screen>("picker");
+  const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
+  const [selectedSaleId, setSelectedSaleId] = useState<number | null>(null);
+  const [selectedStockInId, setSelectedStockInId] = useState<number | null>(null);
+  const [businesses, setBusinesses] = useState<Business[]>([]);
+  const [activeDetail, setActiveDetail] = useState<BusinessDetail | null>(null);
+  const [theme, setTheme] = useState<"system" | "light" | "dark">("system");
+  const [dateFormat, setDateFormat] = useState("MMM D, YYYY");
+  const [formMode, setFormMode] = useState<"create" | "edit" | null>(null);
+
+  useEffect(() => {
+    applyResolvedTheme(theme);
+    if (theme !== "system" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => applyResolvedTheme("system");
+    mq.addEventListener("change", listener);
+    return () => mq.removeEventListener("change", listener);
+  }, [theme]);
+
+  const loadStartup = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const state = await getStartupState();
+      setBusinesses(state.businesses);
+      setActiveDetail(state.activeBusiness);
+      setTheme(state.theme);
+      setDateFormat(state.dateFormat);
+      setScreen(state.activeBusiness ? "dashboard" : "picker");
+    } catch (err) {
+      setError(extractErrorMessage(err));
+      setScreen("picker");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStartup();
+  }, [loadStartup]);
+
+  useEffect(() => {
+    window.__ateAnneHandleBack = () => {
+      if (window.__ateAnneCloseActiveModal) {
+        window.__ateAnneCloseActiveModal();
+        return true;
+      }
+      if (formMode) {
+        setModalError("");
+        setFormMode(null);
+        return true;
+      }
+      if (pickerRestore) {
+        void handleClosePickerRestore();
+        return true;
+      }
+      const backTarget = BACK_TO[screen];
+      if (backTarget) {
+        navigate(backTarget);
+        return true;
+      }
+      if (screen !== "dashboard" && screen !== "picker") {
+        navigate("dashboard");
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      window.__ateAnneHandleBack = undefined;
+    };
+  }, [screen, formMode, pickerRestore]);
+
+  const handlePickWelcomeRestore = async () => {
+    await runLocked(async () => {
+      setError("");
+      setPickerNotice("");
+      try {
+        const picked = await pickBackupFile();
+        if (picked.cancelled || !picked.stagedPath) {
+          setPickerNotice("Restore cancelled.");
+          return;
+        }
+        setPickerRestore({
+          stagedPath: picked.stagedPath,
+          displayName: picked.displayName || "Selected backup file",
+          businessesCount: picked.businessesCount,
+        });
+      } catch (err) {
+        setError(extractErrorMessage(err));
+      }
+    });
+  };
+
+  const handleClosePickerRestore = async () => {
+    const cur = pickerRestore;
+    setPickerRestore(null);
+    if (cur?.stagedPath) {
+      try {
+        await cancelStagedBackup(cur.stagedPath);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  };
+
+  const handleConfirmPickerRestore = async () => {
+    if (!pickerRestore) return;
+    await runLocked(async () => {
+      setError("");
+      setPickerNotice("");
+      try {
+        const res = await restoreBackup(pickerRestore.stagedPath);
+        setPickerRestore(null);
+        setPickerNotice(`Restored ${res.businessesCount} business(es).`);
+        await loadStartup();
+      } catch (err) {
+        setError(extractErrorMessage(err));
+        setPickerRestore(null);
+      }
+    });
+  };
+
+  const refreshActiveDetail = async (businessId?: number) => {
+    const id = businessId ?? activeDetail?.business.id;
+    if (!id) return;
+    const updated = await switchBusiness(id);
+    setActiveDetail(updated);
+  };
+
+  const refreshBusinesses = async () => {
+    const list = await listBusinesses(true);
+    setBusinesses(list);
+  };
+
+  const navigate = (next: Screen) => {
+    setError("");
+    setScreen(next);
+  };
+
+  const handleSelectBusiness = async (businessId: number) => {
+    await runLocked(async () => {
+    setError("");
+    try {
+      const detail = await switchBusiness(businessId);
+      setActiveDetail(detail);
+      setSelectedProductId(null);
+      setSelectedSaleId(null);
+      setSelectedStockInId(null);
+      await refreshBusinesses();
+      setScreen("dashboard");
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+    });
+  };
+
+  const handleFormSubmit = async (values: BusinessFormValues) => {
+    await runLocked(async () => {
+    setModalError("");
+    try {
+      if (formMode === "create") {
+        const detail = await createBusiness({
+          name: values.name,
+          currency: values.currency,
+          lowStockDefault: values.lowStockDefault,
+          receiptFooter: values.receiptFooter,
+        });
+        setActiveDetail(detail);
+        setSelectedProductId(null);
+        setSelectedSaleId(null);
+        setSelectedStockInId(null);
+        await refreshBusinesses();
+        setFormMode(null);
+        setScreen("dashboard");
+      } else if (formMode === "edit" && activeDetail) {
+        const detail = await updateBusiness({
+          businessId: activeDetail.business.id,
+          name: values.name,
+          currency: values.currency,
+          lowStockDefault: values.lowStockDefault,
+          receiptFooter: values.receiptFooter,
+        });
+        setActiveDetail(detail);
+        await refreshBusinesses();
+        setFormMode(null);
+      }
+    } catch (err) {
+      setModalError(extractErrorMessage(err));
+    }
+    });
+  };
+
+  const handleArchiveBusiness = async (businessId: number) => {
+    await runLocked(async () => {
+    setError("");
+    try {
+      await archiveBusiness(businessId);
+      await refreshBusinesses();
+      if (activeDetail && activeDetail.business.id === businessId) {
+        setActiveDetail(null);
+        setSelectedProductId(null);
+        setSelectedSaleId(null);
+        setSelectedStockInId(null);
+        setScreen("picker");
+      }
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+    });
+  };
+
+  const handleRestoreBusiness = async (businessId: number) => {
+    await runLocked(async () => {
+    setError("");
+    try {
+      await restoreBusiness(businessId);
+      await refreshBusinesses();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+    });
+  };
+
+  const handleChangeTheme = async (next: "system" | "light" | "dark") => {
+    await runLocked(async () => {
+    setError("");
+    try {
+      await setAppTheme(next);
+      setTheme(next);
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+    });
+  };
+
+  const currentTab = tabFor(screen);
+
+  if (loading) {
+    return (
+      <div className="app-shell" style={{ alignItems: "center", justifyContent: "center" }}>
+        <div className="muted">Opening Ate Anne...</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      {screen !== "picker" && activeDetail ? (
+        <header className="app-topbar">
+          <div className="app-topbar-row">
+            {BACK_TO[screen] ? (
+              <button
+                type="button"
+                className="app-back-btn"
+                aria-label="Back"
+                onClick={() => navigate(BACK_TO[screen]!)}
+              >
+                ‹
+              </button>
+            ) : null}
+            <div className="app-topbar-title">{TITLES[screen]}</div>
+            <button
+              type="button"
+              className="chip"
+              onClick={() => navigate("picker")}
+              aria-label="Switch business"
+            >
+              {activeDetail.business.name} ▾
+            </button>
+          </div>
+          <div className="app-topbar-brand">
+            <img src={appIcon} alt="Ate Anne icon" />
+            <span>Ate Anne</span>
+          </div>
+        </header>
+      ) : null}
+
+      <main className="app-content">
+        {screen === "picker" || !activeDetail ? (
+          <PickerScreen
+            businesses={businesses}
+            activeBusinessId={activeDetail?.business.id ?? null}
+            busy={busy}
+            error={error}
+            notice={pickerNotice}
+            onSelect={(id) => void handleSelectBusiness(id)}
+            onAddClick={() => {
+              setModalError("");
+              setFormMode("create");
+            }}
+            onRestore={(id) => void handleRestoreBusiness(id)}
+            onRestoreFromBackup={() => void handlePickWelcomeRestore()}
+          />
+        ) : null}
+
+        {screen === "dashboard" && activeDetail ? (
+          <DashboardScreen
+            detail={activeDetail}
+            onNewSale={() => navigate("newSale")}
+            onOpenSale={(saleId) => {
+              setSelectedSaleId(saleId);
+              navigate("saleDetail");
+            }}
+            onOpenCashBank={() => navigate("cashBank")}
+            onOpenInventory={() => navigate("inventory")}
+            onOpenReports={() => navigate("reports")}
+            onOpenBackup={() => navigate("backup")}
+          />
+        ) : null}
+
+        {screen === "sales" && activeDetail ? (
+          <SalesListScreen
+            businessId={activeDetail.business.id}
+            currency={activeDetail.settings.currency}
+            onNewSale={() => navigate("newSale")}
+            onOpenSale={(sid) => {
+              setSelectedSaleId(sid);
+              navigate("saleDetail");
+            }}
+          />
+        ) : null}
+
+        {screen === "newSale" && activeDetail ? (
+          <NewSaleScreen
+            businessId={activeDetail.business.id}
+            currency={activeDetail.settings.currency}
+            accounts={activeDetail.accounts}
+            onSaved={(saved) => {
+              void refreshActiveDetail(activeDetail.business.id);
+              setSelectedSaleId(saved.id);
+              navigate("saleDetail");
+            }}
+          />
+        ) : null}
+
+        {screen === "saleDetail" && activeDetail && selectedSaleId !== null ? (
+          <SaleDetailScreen
+            businessId={activeDetail.business.id}
+            saleId={selectedSaleId}
+            currency={activeDetail.settings.currency}
+            onMutated={() => void refreshActiveDetail(activeDetail.business.id)}
+          />
+        ) : null}
+
+        {screen === "inventory" && activeDetail ? (
+          <InventoryScreen
+            businessId={activeDetail.business.id}
+            currency={activeDetail.settings.currency}
+            onOpenProduct={(pid) => {
+              setSelectedProductId(pid);
+              navigate("productDetail");
+            }}
+            onOpenStockIn={() => navigate("stockIn")}
+          />
+        ) : null}
+
+        {screen === "productDetail" && activeDetail && selectedProductId !== null ? (
+          <ProductDetailScreen
+            businessId={activeDetail.business.id}
+            productId={selectedProductId}
+            currency={activeDetail.settings.currency}
+          />
+        ) : null}
+
+        {screen === "stockIn" && activeDetail ? (
+          <StockInScreen
+            businessId={activeDetail.business.id}
+            currency={activeDetail.settings.currency}
+            accounts={activeDetail.accounts}
+            onSaved={(saved) => {
+              void refreshActiveDetail(activeDetail.business.id);
+              setSelectedStockInId(saved.id);
+              navigate("stockInDetail");
+            }}
+          />
+        ) : null}
+
+        {screen === "stockInDetail" && activeDetail && selectedStockInId !== null ? (
+          <StockInDetailScreen
+            businessId={activeDetail.business.id}
+            stockInId={selectedStockInId}
+            currency={activeDetail.settings.currency}
+            onMutated={() => void refreshActiveDetail(activeDetail.business.id)}
+          />
+        ) : null}
+
+        {screen === "cashBank" && activeDetail ? (
+          <CashBankScreen
+            businessId={activeDetail.business.id}
+            currency={activeDetail.settings.currency}
+            onOpenStockInDetail={(id) => {
+              setSelectedStockInId(id);
+              navigate("stockInDetail");
+            }}
+            onOpenSaleDetail={(id) => {
+              setSelectedSaleId(id);
+              navigate("saleDetail");
+            }}
+            onMutated={() => void refreshActiveDetail(activeDetail.business.id)}
+          />
+        ) : null}
+
+        {screen === "expenses" && activeDetail ? (
+          <ExpensesScreen
+            businessId={activeDetail.business.id}
+            currency={activeDetail.settings.currency}
+            accounts={activeDetail.accounts}
+            onMutated={() => void refreshActiveDetail(activeDetail.business.id)}
+          />
+        ) : null}
+
+        {screen === "ownerMoney" && activeDetail ? (
+          <OwnerMoneyScreen
+            businessId={activeDetail.business.id}
+            currency={activeDetail.settings.currency}
+            accounts={activeDetail.accounts}
+            onMutated={() => void refreshActiveDetail(activeDetail.business.id)}
+          />
+        ) : null}
+
+        {screen === "reports" && activeDetail ? (
+          <ReportsScreen detail={activeDetail} />
+        ) : null}
+
+        {screen === "more" && activeDetail ? (
+          <MoreScreen
+            businessName={activeDetail.business.name}
+            onOpenProducts={() => navigate("inventory")}
+            onOpenStockIn={() => navigate("stockIn")}
+            onOpenCashBank={() => navigate("cashBank")}
+            onOpenExpenses={() => navigate("expenses")}
+            onOpenOwnerMoney={() => navigate("ownerMoney")}
+            onOpenBusinesses={() => navigate("businesses")}
+            onOpenSettings={() => navigate("settings")}
+            onOpenBackup={() => navigate("backup")}
+          />
+        ) : null}
+
+        {screen === "businesses" && activeDetail ? (
+          <BusinessesScreen
+            businesses={businesses}
+            activeDetail={activeDetail}
+            busy={busy}
+            error={error}
+            onSwitch={(id) => void handleSelectBusiness(id)}
+            onAddClick={() => {
+              setModalError("");
+              setFormMode("create");
+            }}
+            onEditClick={() => {
+              setModalError("");
+              setFormMode("edit");
+            }}
+            onArchive={(id) => void handleArchiveBusiness(id)}
+            onRestore={(id) => void handleRestoreBusiness(id)}
+          />
+        ) : null}
+
+        {screen === "backup" ? (
+          <BackupScreen
+            onRestored={() => void loadStartup()}
+            onOpenReports={() => navigate("reports")}
+          />
+        ) : null}
+
+        {screen === "settings" && activeDetail ? (
+          <SettingsScreen
+            detail={activeDetail}
+            theme={theme}
+            dateFormat={dateFormat}
+            busy={busy}
+            error={error}
+            onChangeTheme={(next) => void handleChangeTheme(next)}
+            onOpenBusinesses={() => navigate("businesses")}
+            onEditBusiness={() => {
+              setModalError("");
+              setFormMode("edit");
+            }}
+            onOpenBackup={() => navigate("backup")}
+            onOpenReports={() => navigate("reports")}
+          />
+        ) : null}
+      </main>
+
+      {currentTab && activeDetail ? (
+        <nav className="app-bottomnav" aria-label="Main navigation">
+          {TABS.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={currentTab === id ? "app-nav-btn active" : "app-nav-btn"}
+              onClick={() => navigate(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      ) : null}
+
+      {formMode ? (
+        <BusinessFormModal
+          mode={formMode}
+          initial={
+            formMode === "edit" && activeDetail
+              ? {
+                  name: activeDetail.business.name,
+                  currency: activeDetail.settings.currency,
+                  lowStockDefault: activeDetail.settings.lowStockDefault,
+                  receiptFooter: activeDetail.settings.receiptFooter,
+                }
+              : undefined
+          }
+          busy={busy}
+          error={modalError}
+          onCancel={() => {
+            setModalError("");
+            setFormMode(null);
+          }}
+          onSubmit={(vals) => void handleFormSubmit(vals)}
+        />
+      ) : null}
+      {pickerRestore ? (
+        <ModalSheet
+          title="Restore from this backup?"
+          subtitle="Restoring replaces every business and record currently on this phone. Ate Anne saves an automatic safety copy first."
+          onClose={() => void handleClosePickerRestore()}
+        >
+          <div className="note-box" style={{ wordBreak: "break-all", fontSize: 13 }}>
+            <strong>{pickerRestore.displayName}</strong>
+            {pickerRestore.businessesCount !== null ? (
+              <div className="muted" style={{ marginTop: 4 }}>
+                Verified backup · {pickerRestore.businessesCount} business(es)
+              </div>
+            ) : null}
+          </div>
+          <div className="row-actions" style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="big-btn"
+              disabled={busy}
+              onClick={() => void handleClosePickerRestore()}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="big-btn danger"
+              disabled={busy}
+              onClick={() => void handleConfirmPickerRestore()}
+            >
+              {busy ? "Restoring..." : "Restore now"}
+            </button>
+          </div>
+        </ModalSheet>
+      ) : null}
+    </div>
+  );
+}

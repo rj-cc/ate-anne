@@ -1,0 +1,349 @@
+//! Dev-only HTTP bridge for automated end-to-end UI testing against the real Rust + SQLite backend.
+//! Cargo examples are never compiled into the Ate Anne desktop or Android release builds.
+
+use ate_anne_lib::backup;
+use ate_anne_lib::error::{AppError, AppResult};
+use ate_anne_lib::services::{business, finance, inventory, reports, sales};
+use ate_anne_lib::storage::connection::Database;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+
+fn dispatch(db: &Database, cmd: &str, args: Value) -> AppResult<Value> {
+    let v = match cmd {
+        "get_startup_state" => json!(db.with_conn(|c| business::get_startup_state(c))?),
+        "list_businesses" => {
+            let include_archived = args["includeArchived"].as_bool().unwrap_or(false);
+            json!(
+                db.with_conn(|c| ate_anne_lib::storage::business::list_businesses(
+                    c,
+                    include_archived
+                ))?
+            )
+        }
+        "get_business_detail" => {
+            let id = args["businessId"].as_i64().unwrap();
+            json!(db.with_conn(|c| business::switch_business(c, id))?)
+        }
+        "create_business" => {
+            let input: business::CreateBusinessInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| business::create_business(c, input))?)
+        }
+        "update_business" => {
+            let input: business::UpdateBusinessInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| business::update_business(c, input))?)
+        }
+        "archive_business" => {
+            let id = args["businessId"].as_i64().unwrap();
+            json!(db.with_conn(|c| business::archive_business(c, id))?)
+        }
+        "restore_business" => {
+            let id = args["businessId"].as_i64().unwrap();
+            json!(db.with_conn(|c| business::restore_business(c, id))?)
+        }
+        "switch_business" => {
+            let id = args["businessId"].as_i64().unwrap();
+            json!(db.with_conn(|c| business::switch_business(c, id))?)
+        }
+        "set_app_theme" => {
+            let theme = args["theme"].as_str().unwrap_or("system").to_string();
+            json!(db.with_conn(|c| business::set_theme(c, &theme))?)
+        }
+        "get_inventory_overview" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let search = args["search"].as_str().map(|s| s.to_string());
+            let sort_by = args["sortBy"].as_str().map(|s| s.to_string());
+            let include_archived = args["includeArchived"].as_bool().unwrap_or(false);
+            json!(db.with_conn(|c| inventory::get_inventory_overview(
+                c,
+                business_id,
+                search.as_deref(),
+                sort_by.as_deref(),
+                include_archived
+            ))?)
+        }
+        "get_product_detail" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let product_id = args["productId"].as_i64().unwrap();
+            json!(db.with_conn(|c| inventory::get_product_detail(c, business_id, product_id))?)
+        }
+        "create_product" => {
+            let input: inventory::CreateProductInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| inventory::create_product(c, input))?)
+        }
+        "update_product" => {
+            let input: inventory::UpdateProductInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| inventory::update_product(c, input))?)
+        }
+        "set_opening_stock" => {
+            let input: inventory::OpeningStockInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| inventory::set_opening_stock(c, input))?)
+        }
+        "adjust_stock" => {
+            let input: inventory::AdjustStockInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| inventory::adjust_stock(c, input))?)
+        }
+        "record_damaged_lost" => {
+            let input: inventory::DamagedLostInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| inventory::record_damaged_lost(c, input))?)
+        }
+        "get_sales_list" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let search = args["search"].as_str().map(|s| s.to_string());
+            let month = args["month"].as_str().map(|s| s.to_string());
+            let limit = args["limit"].as_i64();
+            let offset = args["offset"].as_i64();
+            json!(db.with_conn(|c| sales::get_sales_list(
+                c,
+                business_id,
+                search.as_deref(),
+                month.as_deref(),
+                limit,
+                offset
+            ))?)
+        }
+        "get_sale_detail" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let sale_id = args["saleId"].as_i64().unwrap();
+            json!(db.with_conn(|c| sales::get_sale_detail(c, business_id, sale_id))?)
+        }
+        "record_sale" => {
+            let input: sales::RecordSaleInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| sales::record_sale(c, input))?)
+        }
+        "void_sale" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let sale_id = args["saleId"].as_i64().unwrap();
+            let reason = args["reason"].as_str().unwrap_or("").to_string();
+            json!(db.with_conn(|c| sales::void_sale(c, business_id, sale_id, &reason))?)
+        }
+        "share_receipt_text" => json!({ "shared": false, "fallback": "clipboard" }),
+        "get_cash_bank_overview" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let account_id = args["accountId"].as_i64();
+            json!(db.with_conn(|c| finance::get_cash_bank_overview(c, business_id, account_id))?)
+        }
+        "create_account" => {
+            let input: finance::CreateAccountInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| finance::create_account(c, input))?)
+        }
+        "adjust_balance" => {
+            let input: finance::AdjustBalanceInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| finance::adjust_balance(c, input))?)
+        }
+        "record_stock_in" => {
+            let input: finance::RecordStockInInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| finance::record_stock_in(c, input))?)
+        }
+        "get_stock_in_detail" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let stock_in_id = args["stockInId"].as_i64().unwrap();
+            json!(db.with_conn(|c| finance::get_stock_in_detail(c, business_id, stock_in_id))?)
+        }
+        "void_stock_in" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let stock_in_id = args["stockInId"].as_i64().unwrap();
+            let reason = args["reason"].as_str().unwrap_or("").to_string();
+            json!(db.with_conn(|c| finance::void_stock_in(c, business_id, stock_in_id, &reason))?)
+        }
+        "get_expenses" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            json!(
+                db.with_conn(|c| ate_anne_lib::storage::finance::list_expenses(
+                    c,
+                    business_id,
+                    100
+                ))?
+            )
+        }
+        "record_expense" => {
+            let input: finance::RecordExpenseInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| finance::record_expense(c, input))?)
+        }
+        "void_expense" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let expense_id = args["expenseId"].as_i64().unwrap();
+            db.with_conn(|c| finance::void_expense(c, business_id, expense_id))?;
+            json!(null)
+        }
+        "get_owner_money" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            json!(db.with_conn(|c| finance::get_owner_money_overview(c, business_id))?)
+        }
+        "record_owner_entry" => {
+            let input: finance::RecordOwnerEntryInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| finance::record_owner_entry(c, input))?)
+        }
+        "void_owner_entry" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let entry_id = args["entryId"].as_i64().unwrap();
+            db.with_conn(|c| finance::void_owner_entry(c, business_id, entry_id))?;
+            json!(null)
+        }
+        "record_transfer" => {
+            let input: finance::RecordTransferInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| finance::record_transfer(c, input))?)
+        }
+        "void_transfer" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let transfer_id = args["transferId"].as_i64().unwrap();
+            db.with_conn(|c| finance::void_transfer(c, business_id, transfer_id))?;
+            json!(null)
+        }
+        "get_dashboard_summary" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            json!(db.with_conn(|c| reports::get_dashboard_summary(c, business_id, None))?)
+        }
+        "get_report_summary" => {
+            let input = &args["input"];
+            let business_id = input["businessId"].as_i64().unwrap();
+            let from_date = input["fromDate"].as_str().unwrap().to_string();
+            let to_date = input["toDate"].as_str().unwrap().to_string();
+            json!(db.with_conn(|c| reports::get_report_summary(
+                c,
+                business_id,
+                &from_date,
+                &to_date
+            ))?)
+        }
+        "export_business_csv" => {
+            let input = &args["input"];
+            let business_id = input["businessId"].as_i64().unwrap();
+            let dataset = input["dataset"].as_str().unwrap().to_string();
+            let from_date = input["fromDate"].as_str().map(|s| s.to_string());
+            let to_date = input["toDate"].as_str().map(|s| s.to_string());
+            let data_dir = db.data_dir();
+            let res = db.with_conn(|c| {
+                reports::export_business_csv(
+                    c,
+                    &data_dir,
+                    business_id,
+                    &dataset,
+                    from_date.as_deref(),
+                    to_date.as_deref(),
+                )
+            })?;
+            json!({
+                "cancelled": false,
+                "fileName": res.file_name,
+                "filePath": res.file_path,
+                "rowCount": res.row_count,
+                "csvText": res.csv_text,
+                "savedExternally": false,
+                "verified": true
+            })
+        }
+        "create_backup" => json!(backup::create_backup(db)?),
+        "save_backup_via_saf" => {
+            let entry = backup::create_backup(db)?;
+            json!({
+                "cancelled": false,
+                "displayName": entry.file_name.clone(),
+                "entry": entry,
+                "verified": true,
+                "savedExternally": false
+            })
+        }
+        "list_backups" => json!(backup::list_backups(db)?),
+        "get_backup_status" => json!(backup::get_backup_status(db)?),
+        "run_integrity_check" => json!(db.with_conn(|c| backup::run_integrity_check(c))?),
+        "restore_backup" => {
+            let source_path = args["sourcePath"].as_str().unwrap_or("");
+            json!(backup::restore_backup(db, &PathBuf::from(source_path))?)
+        }
+        "share_backup_file" => {
+            let p = args["filePath"].as_str().unwrap_or("");
+            json!({ "shared": false, "fallback": p })
+        }
+        other => return Err(AppError::Validation(format!("Unknown command: {other}"))),
+    };
+    Ok(v)
+}
+
+fn main() {
+    let port = std::env::var("E2E_BRIDGE_PORT").unwrap_or_else(|_| "14321".to_string());
+    let data_dir = std::env::var("ATE_ANNE_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir().join("ate-anne-e2e"));
+    let db_path = data_dir.join("ate_anne.sqlite");
+    let db = Database::open_file(&db_path).expect("open e2e db");
+
+    let listener = TcpListener::bind(format!("127.0.0.1:{port}")).expect("bind e2e bridge");
+    println!("E2E_BRIDGE_READY http://127.0.0.1:{port}");
+    let _ = std::io::stdout().flush();
+
+    for stream in listener.incoming().flatten() {
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).is_err() {
+            continue;
+        }
+        let mut content_length = 0usize;
+        loop {
+            let mut header = String::new();
+            if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
+                break;
+            }
+            if let Some(val) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                content_length = val.trim().parse().unwrap_or(0);
+            }
+        }
+
+        let mut stream = stream;
+        if request_line.starts_with("OPTIONS ") {
+            let resp = "HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Methods: POST, OPTIONS
+Access-Control-Allow-Headers: Content-Type
+Content-Length: 0
+
+";
+            let _ = stream.write_all(resp.as_bytes());
+            continue;
+        }
+
+        let mut body = vec![0u8; content_length];
+        let _ = reader.read_exact(&mut body);
+        let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let cmd = parsed["cmd"].as_str().unwrap_or("");
+        let args = parsed["args"].clone();
+
+        let (status, payload) = match dispatch(&db, cmd, args) {
+            Ok(val) => ("200 OK", json!({ "ok": true, "data": val }).to_string()),
+            Err(err) => (
+                "400 Bad Request",
+                json!({ "ok": false, "error": err.to_string() }).to_string(),
+            ),
+        };
+        let resp = format!(
+            "HTTP/1.1 {status}
+Content-Type: application/json
+Access-Control-Allow-Origin: *
+Content-Length: {}
+
+{payload}",
+            payload.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+    }
+}

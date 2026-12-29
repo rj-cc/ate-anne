@@ -64,7 +64,7 @@ export function StockInDetailScreen({
         <span className="status-badge">{detail.status === "voided" ? "VOIDED" : "Posted"}</span>
       </div>
       <div className="muted">
-        {detail.localDate} · Paid from {detail.accountName}
+        {detail.localDate} · {detail.isOpening ? detail.accountName : "Paid from " + detail.accountName}
         {detail.supplierNote ? " · " + detail.supplierNote : ""}
       </div>
 

@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ErrorBanner, KV, ModalSheet, Note, SectionLabel, formatCentavos, useSubmitLock } from "../../components/Ui";
-import { extractErrorMessage } from "../../ipc/business";
-import { getSaleDetail, shareReceiptText, voidSale, type SaleDetail } from "../../ipc/sales";
+import { extractErrorMessage, type Account } from "../../ipc/business";
+import { centavosToInput, parseMoneyToCentavos } from "../../ipc/inventory";
+import { collectCreditPayment, getSaleDetail, shareReceiptText, voidSale, type SaleDetail } from "../../ipc/sales";
 
 export function SaleDetailScreen({
   businessId,
   saleId,
   currency,
+  accounts,
   onMutated,
 }: {
   businessId: number;
   saleId: number;
   currency: string;
+  accounts: Account[];
   onMutated: () => void;
 }) {
   const [sale, setSale] = useState<SaleDetail | null>(null);
@@ -22,6 +25,37 @@ export function SaleDetailScreen({
   const [showVoid, setShowVoid] = useState(false);
   const [voidReason, setVoidReason] = useState("");
   const [voidError, setVoidError] = useState("");
+  const [showCollect, setShowCollect] = useState(false);
+  const [collectAmount, setCollectAmount] = useState("");
+  const [collectAccountId, setCollectAccountId] = useState<number>(accounts[0]?.id ?? 0);
+  const [collectNote, setCollectNote] = useState("");
+  const [collectError, setCollectError] = useState("");
+
+  const handleCollect = async (e: FormEvent) => {
+    e.preventDefault();
+    await runLocked(async () => {
+      setCollectError("");
+      const amount = parseMoneyToCentavos(collectAmount);
+      if (amount === null || amount <= 0) {
+        setCollectError("Enter a payment amount greater than zero.");
+        return;
+      }
+      try {
+        const updated = await collectCreditPayment({
+          businessId,
+          saleId,
+          accountId: collectAccountId,
+          amountCentavos: amount,
+          note: collectNote.trim() || null,
+        });
+        setSale(updated);
+        setShowCollect(false);
+        onMutated();
+      } catch (err) {
+        setCollectError(extractErrorMessage(err));
+      }
+    });
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -100,7 +134,11 @@ export function SaleDetailScreen({
               : undefined
           }
         >
-          {sale.status === "voided" ? "VOIDED" : "Posted"}
+          {sale.status === "voided"
+            ? "VOIDED"
+            : sale.isCredit && sale.balanceCentavos > 0
+            ? "PENDING PAYMENT"
+            : "Posted"}
         </span>
       </div>
       <div className="muted">{sale.localDate}{sale.note ? " · " + sale.note : ""}</div>
@@ -141,10 +179,57 @@ export function SaleDetailScreen({
         <KV k="Profit (tubo)" v={formatCentavos(sale.profitCentavos, currency)} strong />
       </div>
 
+      {sale.isCredit ? (
+        <>
+          <SectionLabel>Pending payment (utang)</SectionLabel>
+          <div className="card">
+            <KV k="Customer" v={sale.customerName ?? "—"} strong />
+            {sale.dueDate ? <KV k="Due date" v={sale.dueDate} /> : null}
+            <KV k="Paid so far" v={formatCentavos(sale.paidCentavos, currency)} />
+            <KV
+              k="Still owed"
+              v={formatCentavos(sale.status === "voided" ? 0 : sale.balanceCentavos, currency)}
+              strong
+            />
+            {sale.collections.length > 0 ? (
+              <>
+                <div className="muted" style={{ marginTop: 8 }}>Collected payments</div>
+                {sale.collections.map((c) => (
+                  <KV
+                    key={c.id}
+                    k={c.localDate + " · " + c.accountName + (c.note ? " · " + c.note : "") + (c.status === "voided" ? " (voided)" : "")}
+                    v={formatCentavos(c.amountCentavos, currency)}
+                  />
+                ))}
+              </>
+            ) : null}
+          </div>
+          {sale.status !== "voided" && sale.balanceCentavos > 0 ? (
+            <button
+              type="button"
+              className="big-btn primary"
+              style={{ marginTop: 10 }}
+              onClick={() => {
+                setCollectError("");
+                setCollectNote("");
+                setCollectAmount(centavosToInput(sale.balanceCentavos));
+                if (!accounts.some((a) => a.id === collectAccountId) && accounts[0]) {
+                  setCollectAccountId(accounts[0].id);
+                }
+                setShowCollect(true);
+              }}
+            >
+              Collect payment · {formatCentavos(sale.balanceCentavos, currency)} owed
+            </button>
+          ) : null}
+        </>
+      ) : null}
+
       <SectionLabel>Payment &amp; account effect</SectionLabel>
       <div className="card">
+        {sale.payments.length === 0 ? <div className="muted">No payment received at sale time.</div> : null}
         {sale.payments.map((p) => (
-          <KV key={p.accountId} k={"Received in " + p.accountName} v={formatCentavos(p.amountCentavos, currency)} />
+          <KV key={p.accountId} k={(sale.isCredit ? "Down payment in " : "Received in ") + p.accountName} v={formatCentavos(p.amountCentavos, currency)} />
         ))}
         {sale.changeCentavos > 0 ? (
           <KV
@@ -196,6 +281,57 @@ export function SaleDetailScreen({
       >
         {sale.receiptText}
       </pre>
+
+      {showCollect ? (
+        <ModalSheet
+          title="Collect payment"
+          subtitle={"Still owed: " + formatCentavos(sale.balanceCentavos, currency) + ". Partial payments are allowed."}
+          onClose={() => setShowCollect(false)}
+        >
+          <form onSubmit={(e) => void handleCollect(e)}>
+            <label className="field-label">
+              Amount received
+              <input
+                className="field-input"
+                type="number"
+                min={0}
+                step="0.01"
+                inputMode="decimal"
+                value={collectAmount}
+                autoFocus
+                onChange={(e) => setCollectAmount(e.target.value)}
+              />
+            </label>
+            <label className="field-label">
+              Received in account
+              <select
+                className="field-input"
+                value={collectAccountId}
+                onChange={(e) => setCollectAccountId(Number(e.target.value))}
+              >
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label">
+              Note (optional)
+              <input className="field-input" type="text" value={collectNote} onChange={(e) => setCollectNote(e.target.value)} />
+            </label>
+            <ErrorBanner message={collectError} />
+            <div className="row-actions">
+              <button type="button" className="big-btn" onClick={() => setShowCollect(false)} disabled={busy}>
+                Cancel
+              </button>
+              <button type="submit" className="big-btn primary" disabled={busy}>
+                {busy ? "Saving..." : "Save payment"}
+              </button>
+            </div>
+          </form>
+        </ModalSheet>
+      ) : null}
 
       {showVoid ? (
         <ModalSheet

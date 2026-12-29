@@ -58,6 +58,9 @@ fn last_units_cogs_rounding_leaves_exact_zero_value() {
             let sale = sales::record_sale(
                 conn,
                 RecordSaleInput {
+                    is_credit: None,
+                    customer_name: None,
+                    due_date: None,
                     business_id: biz.business.id,
                     local_date: Some("2026-12-02".into()),
                     items: vec![NewSaleItemInput {
@@ -163,8 +166,9 @@ fn voids_after_later_activity_and_negative_stock_block_on_stock_in_void() {
         let si1 = finance::record_stock_in(
             conn,
             RecordStockInInput {
+                is_opening: None,
                 business_id: biz.business.id,
-                account_id: cash,
+                account_id: Some(cash),
                 local_date: Some("2026-12-01".into()),
                 shipping_centavos: Some(0),
                 supplier_note: Some("Batch 1".into()),
@@ -180,6 +184,9 @@ fn voids_after_later_activity_and_negative_stock_block_on_stock_in_void() {
         let sale = sales::record_sale(
             conn,
             RecordSaleInput {
+                is_credit: None,
+                customer_name: None,
+                due_date: None,
                 business_id: biz.business.id,
                 local_date: Some("2026-12-02".into()),
                 items: vec![NewSaleItemInput {
@@ -204,8 +211,9 @@ fn voids_after_later_activity_and_negative_stock_block_on_stock_in_void() {
         let _si2 = finance::record_stock_in(
             conn,
             RecordStockInInput {
+                is_opening: None,
                 business_id: biz.business.id,
-                account_id: cash,
+                account_id: Some(cash),
                 local_date: Some("2026-12-03".into()),
                 shipping_centavos: Some(0),
                 supplier_note: Some("Batch 2".into()),
@@ -325,6 +333,9 @@ fn business_isolation_holds_across_all_entities_and_reports() {
         assert!(sales::record_sale(
             conn,
             RecordSaleInput {
+                is_credit: None,
+                customer_name: None,
+                due_date: None,
                 business_id: b2.business.id,
                 local_date: Some("2026-12-02".into()),
                 items: vec![NewSaleItemInput {
@@ -361,6 +372,9 @@ fn business_isolation_holds_across_all_entities_and_reports() {
         sales::record_sale(
             conn,
             RecordSaleInput {
+                is_credit: None,
+                customer_name: None,
+                due_date: None,
                 business_id: b1.business.id,
                 local_date: Some("2026-12-02".into()),
                 items: vec![NewSaleItemInput {

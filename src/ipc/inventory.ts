@@ -160,3 +160,10 @@ export function recordDamagedLost(input: {
 }): Promise<ProductDetail> {
   return invokeCommand<ProductDetail>("record_damaged_lost", { input });
 }
+
+export function deleteProduct(
+  businessId: number,
+  productId: number
+): Promise<{ productId: number; outcome: "removed" | "hidden"; remainingStock: number }> {
+  return invokeCommand("delete_product", { businessId, productId });
+}

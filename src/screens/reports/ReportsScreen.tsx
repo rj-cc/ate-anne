@@ -44,6 +44,7 @@ const DATASETS: [string, string][] = [
   ["expenses", "Expenses"],
   ["owner_entries", "Owner money"],
   ["stock_ins", "Stock buys"],
+  ["credit_payments", "Collected pending payments"],
 ];
 
 export function ReportsScreen({ detail }: ReportsScreenProps) {
@@ -314,6 +315,9 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
             <SectionLabel>Other cash flows (separate from profit)</SectionLabel>
             <div className="card">
               <KV k="Stock buys" v={formatCentavos(summary.stockBuysCentavos, currency)} />
+              <KV k="Money received from sales" v={formatCentavos(summary.receivedCentavos, currency)} />
+              <KV k="Credit (utang) sales" v={formatCentavos(summary.creditSalesCentavos, currency)} />
+              <KV k="Still owed on these credit sales" v={formatCentavos(summary.creditUnpaidCentavos, currency)} strong />
               <KV
                 k="Owner withdrawals"
                 v={formatCentavos(summary.ownerWithdrawalsCentavos, currency)}

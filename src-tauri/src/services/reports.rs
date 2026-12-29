@@ -125,10 +125,19 @@ pub fn export_business_csv(
                 "COGS".into(),
                 "Gross Profit".into(),
                 "Note".into(),
+                "Payment".into(),
+                "Customer".into(),
+                "Due Date".into(),
+                "Paid".into(),
+                "Balance".into(),
             ]));
             let mut stmt = conn.prepare(
                 "SELECT s.receipt_no, s.local_date, s.status, s.subtotal_centavos, s.discount_centavos,
-                        s.total_centavos, COALESCE(sic.cogs, 0), s.note
+                        s.total_centavos, COALESCE(sic.cogs, 0), s.note,
+                        s.is_credit, s.customer_name, s.due_date,
+                        COALESCE((SELECT SUM(sp.amount_centavos) FROM sale_payments sp WHERE sp.business_id = s.business_id AND sp.sale_id = s.id), 0)
+                          + COALESCE((SELECT SUM(cp.amount_centavos) FROM credit_payments cp WHERE cp.business_id = s.business_id AND cp.sale_id = s.id AND cp.status = 'posted'), 0)
+                          - CASE WHEN s.is_credit = 1 THEN 0 ELSE s.change_centavos END AS paid
                  FROM sales s
                  LEFT JOIN (
                      SELECT sale_id, SUM(cogs_centavos) AS cogs
@@ -154,6 +163,70 @@ pub fn export_business_csv(
                     fmt_php_decimal(cogs),
                     fmt_php_decimal(total - cogs),
                     r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                    {
+                        let credit: i64 = r.get(8)?;
+                        let paid: i64 = r.get(11)?;
+                        let status: String = r.get(2)?;
+                        if credit == 0 {
+                            "Paid".to_string()
+                        } else if status == "voided" {
+                            "Credit (voided)".to_string()
+                        } else if total - paid > 0 {
+                            "Pending payment".to_string()
+                        } else {
+                            "Credit (paid)".to_string()
+                        }
+                    },
+                    r.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(10)?.unwrap_or_default(),
+                    fmt_php_decimal(r.get(11)?),
+                    {
+                        let credit: i64 = r.get(8)?;
+                        let paid: i64 = r.get(11)?;
+                        let status: String = r.get(2)?;
+                        fmt_php_decimal(if credit == 1 && status == "posted" {
+                            (total - paid).max(0)
+                        } else {
+                            0
+                        })
+                    },
+                ]));
+                n += 1;
+            }
+            row_count = n;
+        }
+        "credit_payments" => {
+            lines.push(csv_row(&[
+                "Date".into(),
+                "Receipt #".into(),
+                "Sale Date".into(),
+                "Customer".into(),
+                "Account".into(),
+                "Amount".into(),
+                "Note".into(),
+                "Status".into(),
+            ]));
+            let mut stmt = conn.prepare(
+                "SELECT cp.local_date, s.receipt_no, s.local_date, s.customer_name, a.name,
+                        cp.amount_centavos, cp.note, cp.status
+                 FROM credit_payments cp
+                 JOIN sales s ON s.business_id = cp.business_id AND s.id = cp.sale_id
+                 JOIN accounts a ON a.business_id = cp.business_id AND a.id = cp.account_id
+                 WHERE cp.business_id = ?1 AND cp.local_date >= ?2 AND cp.local_date <= ?3
+                 ORDER BY cp.local_date DESC, cp.id DESC",
+            )?;
+            let mut rows = stmt.query(params![business_id, from, to])?;
+            let mut n = 0;
+            while let Some(r) = rows.next()? {
+                lines.push(csv_row(&[
+                    r.get(0)?,
+                    r.get::<_, i64>(1)?.to_string(),
+                    r.get(2)?,
+                    r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    r.get(4)?,
+                    fmt_php_decimal(r.get(5)?),
+                    r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    r.get(7)?,
                 ]));
                 n += 1;
             }
@@ -216,7 +289,7 @@ pub fn export_business_csv(
                 "Status".into(),
             ]));
             let mut stmt = conn.prepare(
-                "SELECT p.name, c.name, p.sku, p.unit, p.default_price_centavos, p.stock_qty, p.stock_value_centavos, CASE WHEN p.archived_at IS NULL THEN 'active' ELSE 'archived' END
+                "SELECT p.name, c.name, p.sku, p.unit, p.default_price_centavos, p.stock_qty, p.stock_value_centavos, CASE WHEN p.deleted_at IS NOT NULL THEN 'deleted' WHEN p.archived_at IS NULL THEN 'active' ELSE 'archived' END
                  FROM products p
                  LEFT JOIN categories c ON c.business_id = p.business_id AND c.id = p.category_id
                  WHERE p.business_id = ?1
@@ -381,10 +454,12 @@ pub fn export_business_csv(
                 "Status".into(),
             ]));
             let mut stmt = conn.prepare(
-                "SELECT si.local_date, a.name, si.lines_total_centavos, si.shipping_centavos,
+                "SELECT si.local_date,
+                        CASE WHEN si.is_opening = 1 THEN 'Opening stock (no payment)' ELSE a.name END,
+                        si.lines_total_centavos, si.shipping_centavos,
                         si.total_centavos, si.supplier_note, si.status
                  FROM stock_ins si
-                 JOIN accounts a ON a.business_id = si.business_id AND a.id = si.account_id
+                 LEFT JOIN accounts a ON a.business_id = si.business_id AND a.id = si.account_id
                  WHERE si.business_id = ?1 AND si.local_date >= ?2 AND si.local_date <= ?3
                  ORDER BY si.local_date DESC, si.id DESC",
             )?;

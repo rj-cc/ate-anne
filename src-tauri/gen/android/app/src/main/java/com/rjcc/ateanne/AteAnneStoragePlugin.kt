@@ -303,4 +303,24 @@ class AteAnneStoragePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject("Could not share file: ${e.message ?: "unknown error"}")
     }
   }
+
+  /**
+   * Opens the fixed Ate Anne releases page in the device's browser.
+   * The URL is not taken from the caller, so only this page can be opened.
+   */
+  @Command
+  fun openReleasesPage(invoke: Invoke) {
+    val ret = JSObject()
+    try {
+      val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/rj-cc/ate-anne/releases")).apply {
+        addCategory(Intent.CATEGORY_BROWSABLE)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      activity.startActivity(intent)
+      ret.put("opened", true)
+    } catch (e: Exception) {
+      ret.put("opened", false)
+    }
+    invoke.resolve(ret)
+  }
 }

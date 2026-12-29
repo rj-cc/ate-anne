@@ -7,7 +7,13 @@ import {
   parseMoneyToCentavos,
   type Product,
 } from "../../ipc/inventory";
-import { recordSale, type SaleDetail } from "../../ipc/sales";
+import { listCustomerNames, recordSale, type SaleDetail } from "../../ipc/sales";
+
+function todayLocal(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
 
 interface CartLine {
   product: Product;
@@ -34,6 +40,17 @@ export function NewSaleScreen({
   const [payments, setPayments] = useState<Record<number, string>>({});
   const [changeAccountId, setChangeAccountId] = useState<number>(accounts[0]?.id ?? 0);
   const [note, setNote] = useState("");
+  const [saleDate, setSaleDate] = useState(todayLocal());
+  const [isCredit, setIsCredit] = useState(false);
+  const [customerName, setCustomerName] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [customers, setCustomers] = useState<string[]>([]);
+
+  useEffect(() => {
+    void listCustomerNames(businessId)
+      .then(setCustomers)
+      .catch(() => setCustomers([]));
+  }, [businessId]);
   const { busy, runLocked } = useSubmitLock();
   const [error, setError] = useState("");
 
@@ -139,6 +156,10 @@ export function NewSaleScreen({
           .map((p) => ({ accountId: p.account.id, amountCentavos: p.amount })),
         changeAccountId: change > 0 ? changeAccountId : null,
         note: note.trim() || undefined,
+        localDate: saleDate || null,
+        isCredit,
+        customerName: isCredit ? customerName.trim() : null,
+        dueDate: isCredit && dueDate ? dueDate : null,
       });
       onSaved(saved);
     } catch (err) {
@@ -228,7 +249,53 @@ export function NewSaleScreen({
             />
           </label>
 
-          <SectionLabel>3. Payment received (split allowed)</SectionLabel>
+          <label className="field-label">
+            Sale date
+            <input
+              className="field-input"
+              type="date"
+              value={saleDate}
+              max={todayLocal()}
+              onChange={(e) => setSaleDate(e.target.value)}
+            />
+          </label>
+          <div className="muted" style={{ marginTop: -4 }}>Defaults to today. Pick an earlier date for a sale you are recording late.</div>
+
+          <SectionLabel>3. Payment</SectionLabel>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+            <button type="button" className={!isCredit ? "chip active" : "chip"} onClick={() => setIsCredit(false)}>
+              Paid in full
+            </button>
+            <button type="button" className={isCredit ? "chip active" : "chip"} onClick={() => setIsCredit(true)}>
+              Pending payment (utang)
+            </button>
+          </div>
+          {isCredit ? (
+            <div className="card" style={{ padding: "4px 14px 12px", marginBottom: 10 }}>
+              <label className="field-label">
+                Customer name
+                <input
+                  className="field-input"
+                  type="text"
+                  list="ate-anne-customers"
+                  value={customerName}
+                  placeholder="Who owes this payment?"
+                  onChange={(e) => setCustomerName(e.target.value)}
+                />
+                <datalist id="ate-anne-customers">
+                  {customers.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="field-label">
+                Due date (optional)
+                <input className="field-input" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              </label>
+              <div className="muted">Stock is deducted now. Enter a down payment below if the customer paid part, or leave it empty if nothing was paid yet.</div>
+            </div>
+          ) : null}
+          <div className="muted" style={{ marginBottom: 6 }}>{isCredit ? "Down payment received (optional, split allowed)" : "Payment received (split allowed)"}</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
             {accounts.map((a) => (
               <button key={a.id} type="button" className="chip" onClick={() => fillExact(a.id)}>
@@ -254,7 +321,7 @@ export function NewSaleScreen({
             ))}
           </div>
 
-          {change > 0 ? (
+          {change > 0 && !isCredit ? (
             <>
               <SectionLabel>4. Send change (sukli) of {formatCentavos(change, currency)} from</SectionLabel>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -287,7 +354,11 @@ export function NewSaleScreen({
           <div className="card">
             <KV k="Total due" v={formatCentavos(totalDue, currency)} strong />
             <KV k="Total received" v={formatCentavos(totalReceived, currency)} />
-            <KV k="Change (sukli)" v={formatCentavos(change, currency)} />
+            {isCredit ? (
+              <KV k="Pending payment" v={formatCentavos(Math.max(0, totalDue - totalReceived), currency)} strong />
+            ) : (
+              <KV k="Change (sukli)" v={formatCentavos(change, currency)} />
+            )}
             <KV k="Estimated tubo (profit)" v={formatCentavos(estProfit, currency)} strong />
             {paymentList
               .filter((p) => p.amount > 0 || (change > 0 && p.account.id === changeAccountId))
@@ -307,12 +378,23 @@ export function NewSaleScreen({
             type="submit"
             className="big-btn primary"
             style={{ marginTop: 16 }}
-            disabled={busy || totalReceived < totalDue}
+            disabled={
+              busy ||
+              (isCredit
+                ? totalReceived > totalDue || customerName.trim() === ""
+                : totalReceived < totalDue)
+            }
           >
             {busy
               ? "Saving sale..."
-              : totalReceived < totalDue
+              : isCredit && customerName.trim() === ""
+              ? "Enter the customer name"
+              : isCredit && totalReceived > totalDue
+              ? "Down payment is more than the total"
+              : !isCredit && totalReceived < totalDue
               ? "Enter full payment (" + formatCentavos(totalDue - totalReceived, currency) + " short)"
+              : isCredit
+              ? "Save sale with pending payment · " + formatCentavos(totalDue, currency)
               : "Save sale · " + formatCentavos(totalDue, currency)}
           </button>
         </>

@@ -13,6 +13,7 @@ import { extractErrorMessage } from "../../ipc/business";
 import {
   adjustBalance,
   createAccount,
+  deleteAccount,
   getCashBankOverview,
   recordTransfer,
   voidTransfer,
@@ -20,7 +21,7 @@ import {
 } from "../../ipc/finance";
 import { parseMoneyToCentavos } from "../../ipc/inventory";
 
-type ActiveModal = "transfer" | "adjust" | "addAccount" | null;
+type ActiveModal = "transfer" | "adjust" | "addAccount" | "deleteAccount" | null;
 
 export function CashBankScreen({
   businessId,
@@ -58,6 +59,29 @@ export function CashBankScreen({
   const [acctName, setAcctName] = useState("");
   const [acctKind, setAcctKind] = useState<"cash" | "ewallet" | "bank">("bank");
   const [acctOpening, setAcctOpening] = useState("");
+  const [delAcctId, setDelAcctId] = useState(0);
+  const [delNotice, setDelNotice] = useState("");
+
+  const handleDeleteAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    await runLocked(async () => {
+      setModalErr("");
+      try {
+        const res = await deleteAccount(businessId, delAcctId);
+        const name = overview?.accounts.find((a) => a.id === delAcctId)?.name ?? "Account";
+        setDelNotice(
+          res.outcome === "removed"
+            ? name + " was deleted."
+            : name + " was removed from your accounts. Its past records keep its name."
+        );
+        setModal(null);
+        await load();
+        onMutated();
+      } catch (err) {
+        setModalErr(extractErrorMessage(err));
+      }
+    });
+  };
 
   const load = useCallback(async () => {
     setError("");
@@ -182,6 +206,7 @@ export function CashBankScreen({
   return (
     <div className="screen-pad">
       <ErrorBanner message={error} />
+      {delNotice ? <Note>{delNotice}</Note> : null}
 
       <SectionLabel>Balances</SectionLabel>
       <div className="card">
@@ -236,6 +261,18 @@ export function CashBankScreen({
           </button>
         </div>
       </div>
+        <button
+          type="button"
+          className="big-btn danger"
+          onClick={() => {
+            setModalErr("");
+            setDelNotice("");
+            setDelAcctId(overview.accounts[0]?.id ?? 0);
+            setModal("deleteAccount");
+          }}
+        >
+          Delete an account
+        </button>
 
       {overview.transfers.filter((t) => t.status === "posted").length > 0 ? (
         <>
@@ -412,6 +449,39 @@ export function CashBankScreen({
             <div className="row-actions">
               <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>Cancel</button>
               <button type="submit" className="big-btn primary" disabled={busy}>{busy ? "Saving..." : "Save adjustment"}</button>
+            </div>
+          </form>
+        </ModalSheet>
+      ) : null}
+
+      {modal === "deleteAccount" ? (
+        <ModalSheet
+          title="Delete an account"
+          subtitle="An account that was never used is removed. One with history is hidden, and its past records keep its name."
+          onClose={() => setModal(null)}
+        >
+          <form onSubmit={(e) => void handleDeleteAccount(e)}>
+            <label className="field-label">
+              Account
+              <select className="field-input" value={delAcctId} onChange={(e) => setDelAcctId(Number(e.target.value))}>
+                {overview.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({formatCentavos(a.balanceCentavos, currency)})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Note>
+              The balance must be zero first: transfer or settle it. At least one account always stays.
+            </Note>
+            <ErrorBanner message={modalErr} />
+            <div className="row-actions">
+              <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>
+                Cancel
+              </button>
+              <button type="submit" className="big-btn danger" disabled={busy || !delAcctId}>
+                {busy ? "Deleting..." : "Delete account"}
+              </button>
             </div>
           </form>
         </ModalSheet>

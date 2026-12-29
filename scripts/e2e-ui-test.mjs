@@ -356,16 +356,127 @@ async function main() {
   assert.ok(!afterRestorePicker.includes("Temp Shop"), "Temp Shop must be gone after restore");
   console.log("  [10/10] Backup, integrity check, and restore round-trip verified");
 
+
+  // 11. v1.1.0: opening stock, backdated sale, pending payment (utang), delete product/account
+  const back = async () => { await cdp.eval("window.__ateAnneHandleBack && window.__ateAnneHandleBack()"); await sleep(250); };
+  await cdp.clickButton("Kanto Mart");
+  await cdp.waitForText("Kanto Mart ▾");
+
+  await cdp.clickButton("Inventory");
+  await cdp.clickButton("+ Stock in");
+  await cdp.waitForText("Opening / initial stock");
+  await cdp.clickButton("Opening / initial stock");
+  await cdp.waitForText("no money is deducted");
+  await cdp.eval("(function(){ const setVal = (el, v) => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, \"value\").set; setter.call(el, v); el.dispatchEvent(new Event(\"input\", { bubbles: true })); el.dispatchEvent(new Event(\"change\", { bubbles: true })); }; const labels = Array.from(document.querySelectorAll(\"label\")); setVal(labels.find(l => l.innerText.includes(\"Quantity\")).querySelector(\"input\"), \"5\"); setVal(labels.find(l => l.innerText.includes(\"Line total cost\")).querySelector(\"input\"), \"250\"); })()");
+  await cdp.screenshot("v110-opening-stock-in.png");
+  await cdp.clickButton("Save opening stock");
+  const openDet = await cdp.waitForText("Opening stock (no payment)");
+  assert.ok(!openDet.includes("Paid from"), "Opening stock must not say it was paid from an account");
+  console.log("  [11a] Opening stock in without payment verified");
+
+  // Backdated credit sale with down payment
+  await cdp.clickButton("Sales");
+  await cdp.clickButton("+ Record a sale");
+  await cdp.clickButton("Cold Brew Bottle");
+  await cdp.clickButton("Cold Brew Bottle");
+  await cdp.waitForText("Sale date");
+  await cdp.setInputByLabel("Sale date", "2026-12-01");
+  await cdp.clickButton("Pending payment (utang)");
+  await cdp.setInputByLabel("Customer name", "Aling Nena");
+  await cdp.setInputByLabel("Due date", "2027-01-15");
+  await cdp.setInputByLabel("Received in Cash", "100");
+  await cdp.screenshot("v110-new-sale-pending.png");
+  await cdp.clickButton("Save sale with pending payment");
+  const pendDet = await cdp.waitForText("PENDING PAYMENT");
+  assert.ok(pendDet.includes("2026-12-01"), "Backdated sale must show the chosen date");
+  assert.ok(pendDet.includes("Aling Nena"), "Credit sale must show the customer");
+  assert.ok(pendDet.includes("Still owed"), "Credit sale must show amount owed");
+
+  await back();
+  await cdp.clickButton("Pending payments (utang)");
+  const pendList = await cdp.waitForText("Total still owed by customers");
+  assert.ok(pendList.includes("Aling Nena"), "Pending list groups by customer");
+  await cdp.screenshot("v110-pending-payments.png");
+  await cdp.clickButton("Receipt #");
+  await cdp.waitForText("Collect payment");
+  await cdp.clickButton("Collect payment");
+  await cdp.waitForText("Partial payments are allowed");
+  await cdp.setInputByLabel("Amount received", "50");
+  await cdp.clickButton("Save payment");
+  await sleep(300);
+  await cdp.clickButton("Collect payment");
+  await cdp.setInputByLabel("Amount received", "9999");
+  await cdp.clickButton("Save payment");
+  await cdp.waitForText("more than the remaining balance");
+  await cdp.setInputByLabel("Amount received", "90");
+  await cdp.clickButton("Save payment");
+  await sleep(400);
+  await sleep(800);
+  const paidDet = await cdp.eval("document.body.innerText");
+  assert.ok(/Still owed\s*₱0/.test(paidDet), "Fully collected sale owes nothing: " + paidDet.slice(0, 600));
+  assert.ok(paidDet.includes("Collected payments"), "Collections are listed");
+  await cdp.screenshot("v110-credit-collected.png");
+
+  await cdp.clickButton("Dashboard");
+  const dash2 = await cdp.waitForText("Still owed by customers");
+  assert.ok(dash2.includes("Money received today"), "Dashboard separates money received");
+  await cdp.screenshot("v110-dashboard.png");
+  console.log("  [11b] Backdated credit sale, pending list, partial collection and overpayment guard verified");
+
+  // Delete product
+  await cdp.clickButton("Inventory");
+  await cdp.clickButton("Butter Croissant");
+  await cdp.waitForText("Delete product");
+  await cdp.clickButton("Delete product");
+  await cdp.waitForText("Delete Butter Croissant?");
+  await cdp.screenshot("v110-delete-product.png");
+  await cdp.eval("(function(){ const sheet = document.querySelector('.modal-sheet'); const b = Array.from(sheet.querySelectorAll('button')).find(x => x.innerText.trim() === 'Delete product'); b.click(); })()");
+  await sleep(400);
+  await cdp.clickButton("Inventory");
+  const invAfter = await cdp.waitForText("Cold Brew Bottle");
+  assert.ok(!invAfter.includes("Butter Croissant"), "Deleted product leaves the inventory list");
+
+  // Delete account: Bank has a balance so it must be refused; a new unused account is removed.
+  await cdp.clickButton("More");
+  await cdp.clickButton("Cash and Bank");
+  await cdp.clickButton("+ Add account");
+  await cdp.setInputByLabel("Account name", "Old Wallet");
+  await cdp.eval("(function(){ const sheet = document.querySelector('.modal-sheet'); const b = Array.from(sheet.querySelectorAll('button')).find(x => x.innerText.trim() === 'Add account'); b.click(); })()");
+  await cdp.waitForText("Old Wallet");
+  await cdp.clickButton("Delete an account");
+  await cdp.waitForText("Delete an account");
+  await cdp.eval("(function(){ const sel = document.querySelector('.modal-sheet select'); const o = Array.from(sel.options).find(x => x.text.includes('Old Wallet')); sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await cdp.screenshot("v110-delete-account.png");
+  await cdp.clickButton("Delete account");
+  await sleep(400);
+  const cashAfter = await cdp.eval("document.body.innerText");
+  assert.ok(cashAfter.includes("Old Wallet was deleted"), "Account deletion confirmed: " + cashAfter.slice(0, 300));
+  await cdp.clickButton("Delete an account");
+  await cdp.eval("(function(){ const sel = document.querySelector('.modal-sheet select'); const o = Array.from(sel.options).find(x => x.text.includes('Bank')); sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await cdp.clickButton("Delete account");
+  await cdp.waitForText("still has a balance");
+  await cdp.clickButton("Cancel");
+  console.log("  [11c] Product delete and account delete verified");
+
+  // 12. Check for new releases button (desktop preview reports no browser and shows the link)
+  await cdp.clickButton("More");
+  await cdp.clickButton("Check for new releases");
+  await cdp.waitForText("Visit https://github.com/rj-cc/ate-anne/releases");
+  await cdp.waitForText("Install the new APK over this app to keep your data.");
+  await cdp.eval("document.querySelectorAll('*').forEach(e => { if (e.scrollHeight > e.clientHeight + 5) e.scrollTop = e.scrollHeight; })"); await sleep(200);
+  await cdp.screenshot("v110-check-releases.png");
+  console.log("  [12] Check for new releases button verified");
+
   // Visual pass: 360px & 412px light & dark mode screenshots
   if (shotsDir) {
-    await cdp.clickButton("Kanto Mart");
+    await cdp.clickButton("Dashboard");
     await cdp.waitForText("Today's sales");
     await cdp.setViewport(360, 780);
     await cdp.screenshot("dashboard-360-light.png");
 
     await cdp.clickButton("More");
     await cdp.clickButton("Business Settings");
-    const settingsText = await cdp.waitForText("Version 1.0.0");
+    const settingsText = await cdp.waitForText("Version 1.1.0");
     assert.ok(!settingsText.includes("Phase "), "Settings screen must not show Phase badges");
     await cdp.clickButton("Dark");
     await sleep(200);
@@ -382,7 +493,7 @@ async function main() {
     await cdp.waitForText("Keep a copy of your books");
     await cdp.screenshot("backup-412-dark.png");
     await cdp.clickButton("More");
-    await cdp.waitForText("Version 1.0.0");
+    await cdp.waitForText("Version 1.1.0");
     await cdp.screenshot("more-412-dark.png");
     await cdp.clickButton("Kanto Mart ▾");
     await cdp.waitForText("Choose a business");
@@ -402,7 +513,7 @@ async function main() {
     await cdp.screenshot("welcome-412-light.png");
     await cdp.clickButton("Kanto Mart");
     await cdp.clickButton("More");
-    await cdp.waitForText("Version 1.0.0");
+    await cdp.waitForText("Version 1.1.0");
     await cdp.screenshot("more-412-light.png");
     console.log("  [Visual pass] Captured light & dark screenshots at 360px and 412px");
   }

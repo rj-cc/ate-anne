@@ -6,6 +6,7 @@ import { getDashboardSummary, type DashboardSummary } from "../../ipc/reports";
 interface DashboardScreenProps {
   detail: BusinessDetail;
   onNewSale: () => void;
+  onOpenPending?: () => void;
   onOpenSale: (saleId: number) => void;
   onOpenCashBank: () => void;
   onOpenInventory: () => void;
@@ -16,6 +17,7 @@ interface DashboardScreenProps {
 export function DashboardScreen({
   detail,
   onNewSale,
+  onOpenPending,
   onOpenSale,
   onOpenCashBank,
   onOpenInventory,
@@ -143,6 +145,26 @@ export function DashboardScreen({
             </div>
           </button>
         </div>
+      </div>
+
+      <div className="card" style={{ padding: "4px 14px" }}>
+        <KV k="Money received today" v={formatCentavos(summary?.todayReceivedCentavos ?? 0, currency)} />
+        <KV k="Money received this month" v={formatCentavos(summary?.monthReceivedCentavos ?? 0, currency)} />
+        <button
+          type="button"
+          className="row-btn"
+          style={{ padding: "10px 0" }}
+          onClick={onOpenPending}
+          disabled={!onOpenPending}
+        >
+          <span>
+            Still owed by customers (utang)
+            <div className="muted">
+              {summary?.pendingPaymentsCount ?? 0} unpaid sale{(summary?.pendingPaymentsCount ?? 0) === 1 ? "" : "s"} · tap to view
+            </div>
+          </span>
+          <strong style={{ whiteSpace: "nowrap" }}>{formatCentavos(summary?.pendingPaymentsCentavos ?? 0, currency)}</strong>
+        </button>
       </div>
 
       {summary?.backupOverdue && onOpenBackup ? (

@@ -27,7 +27,12 @@ pub struct StockInLineInput {
 #[serde(rename_all = "camelCase")]
 pub struct RecordStockInInput {
     pub business_id: i64,
-    pub account_id: i64,
+    #[serde(default)]
+    /// Paying account. Not needed when `is_opening` is true.
+    pub account_id: Option<i64>,
+    /// Opening / initial stock: adds stock and cost without deducting money.
+    #[serde(default)]
+    pub is_opening: Option<bool>,
     pub lines: Vec<StockInLineInput>,
     pub shipping_centavos: Option<Centavos>,
     pub supplier_note: Option<String>,
@@ -254,24 +259,56 @@ pub fn record_stock_in(
     let now = Utc::now().to_rfc3339();
     let local_date = resolve_date(input.local_date);
     let supplier_note = clean_opt(input.supplier_note);
+    let is_opening = input.is_opening.unwrap_or(false);
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     ensure_active_biz(&tx, input.business_id)?;
 
+    // Opening stock keeps a reference account only to satisfy the stored link;
+    // no money entry is written, so no balance changes.
+    let account_id: i64 = if is_opening {
+        match input.account_id {
+            Some(id) => id,
+            None => tx
+                .query_row(
+                    "SELECT id FROM accounts WHERE business_id = ?1 ORDER BY (archived_at IS NULL) DESC, sort_order ASC, id ASC LIMIT 1",
+                    params![input.business_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| AppError::Validation("Add an account before recording stock.".into()))?,
+        }
+    } else {
+        input.account_id.ok_or_else(|| {
+            AppError::Validation("Choose which account paid for this stock.".into())
+        })?
+    };
+    let account_ok: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM accounts WHERE business_id = ?1 AND id = ?2 AND archived_at IS NULL",
+        params![input.business_id, account_id],
+        |row| row.get(0),
+    )?;
+    if account_ok != 1 && !is_opening {
+        return Err(AppError::Validation(
+            "That account is not available. Choose another account.".into(),
+        ));
+    }
+
     tx.execute(
         "INSERT INTO stock_ins (
             business_id, account_id, shipping_centavos, lines_total_centavos, total_centavos,
-            supplier_note, occurred_at, local_date, status
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'posted')",
+            supplier_note, occurred_at, local_date, status, is_opening
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'posted', ?9)",
         params![
             input.business_id,
-            input.account_id,
+            account_id,
             shipping,
             lines_total,
             grand_total,
             supplier_note,
             now,
             local_date,
+            is_opening as i64,
         ],
     )?;
     let stock_in_id = tx.last_insert_rowid();
@@ -306,7 +343,11 @@ pub fn record_stock_in(
             params![next_qty, next_val, input.business_id, line.product_id],
         )?;
 
-        let mv_note = supplier_note.as_deref().unwrap_or("Stock buy");
+        let mv_note = if is_opening {
+            "Opening stock (no payment)"
+        } else {
+            supplier_note.as_deref().unwrap_or("Stock buy")
+        };
         insert_stock_movement(
             &tx,
             &NewStockMovement {
@@ -328,13 +369,13 @@ pub fn record_stock_in(
         )?;
     }
 
-    // Deduct grand total ONCE from the paying account
-    if grand_total > 0 {
+    // Deduct grand total ONCE from the paying account (never for opening stock)
+    if grand_total > 0 && !is_opening {
         apply_money_entry(
             &tx,
             &NewMoneyEntry {
                 business_id: input.business_id,
-                account_id: input.account_id,
+                account_id,
                 amount_centavos: -grand_total,
                 entry_type: "stock_in",
                 ref_table: Some("stock_ins"),
@@ -824,4 +865,83 @@ pub fn adjust_balance(conn: &mut Connection, input: AdjustBalanceInput) -> AppRe
         .into_iter()
         .find(|a| a.id == input.account_id)
         .ok_or_else(|| AppError::NotFound("Account not found.".into()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteAccountResult {
+    pub account_id: i64,
+    /// "removed" when the account was never used, "archived" when it has history.
+    pub outcome: String,
+}
+
+/// Deletes an account. Never used: removed outright. Used with a zero balance:
+/// archived, so it leaves pickers while history keeps its name. A nonzero
+/// balance must be transferred or settled first. At least one active account stays.
+pub fn delete_account(
+    conn: &mut Connection,
+    business_id: i64,
+    account_id: i64,
+) -> AppResult<DeleteAccountResult> {
+    let now = Utc::now().to_rfc3339();
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_active_biz(&tx, business_id)?;
+    let row: Option<(i64, Option<String>)> = tx
+        .query_row(
+            "SELECT balance_centavos, archived_at FROM accounts WHERE business_id = ?1 AND id = ?2",
+            params![business_id, account_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (balance, archived) = row.ok_or_else(|| AppError::NotFound("Account not found.".into()))?;
+    if archived.is_some() {
+        return Err(AppError::NotFound("Account not found.".into()));
+    }
+    let active: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM accounts WHERE business_id = ?1 AND archived_at IS NULL",
+        params![business_id],
+        |r| r.get(0),
+    )?;
+    if active <= 1 {
+        return Err(AppError::Conflict(
+            "Keep at least one account. Add another account before deleting this one.".into(),
+        ));
+    }
+    if balance != 0 {
+        return Err(AppError::Conflict(
+            "This account still has a balance. Transfer or settle it to zero before deleting it."
+                .into(),
+        ));
+    }
+    let used: i64 = tx.query_row(
+        "SELECT (SELECT COUNT(*) FROM money_entries WHERE business_id = ?1 AND account_id = ?2)
+              + (SELECT COUNT(*) FROM stock_ins WHERE business_id = ?1 AND account_id = ?2)
+              + (SELECT COUNT(*) FROM sales WHERE business_id = ?1 AND change_account_id = ?2)
+              + (SELECT COUNT(*) FROM sale_payments WHERE business_id = ?1 AND account_id = ?2)
+              + (SELECT COUNT(*) FROM transfers WHERE business_id = ?1 AND (from_account_id = ?2 OR to_account_id = ?2))
+              + (SELECT COUNT(*) FROM expenses WHERE business_id = ?1 AND account_id = ?2)
+              + (SELECT COUNT(*) FROM owner_entries WHERE business_id = ?1 AND account_id = ?2)
+              + (SELECT COUNT(*) FROM adjustments WHERE business_id = ?1 AND account_id = ?2)
+              + (SELECT COUNT(*) FROM credit_payments WHERE business_id = ?1 AND account_id = ?2)",
+        params![business_id, account_id],
+        |r| r.get(0),
+    )?;
+    let outcome = if used == 0 {
+        tx.execute(
+            "DELETE FROM accounts WHERE business_id = ?1 AND id = ?2",
+            params![business_id, account_id],
+        )?;
+        "removed"
+    } else {
+        tx.execute(
+            "UPDATE accounts SET archived_at = ?1 WHERE business_id = ?2 AND id = ?3",
+            params![now, business_id, account_id],
+        )?;
+        "archived"
+    };
+    tx.commit()?;
+    Ok(DeleteAccountResult {
+        account_id,
+        outcome: outcome.into(),
+    })
 }

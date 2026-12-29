@@ -21,6 +21,10 @@ export interface DashboardSummary {
   recentSales: SaleSummary[];
   lastBackupAt: string | null;
   backupOverdue: boolean;
+  todayReceivedCentavos: number;
+  monthReceivedCentavos: number;
+  pendingPaymentsCentavos: number;
+  pendingPaymentsCount: number;
 }
 
 export interface PeriodSalesRow {
@@ -62,6 +66,9 @@ export interface ReportSummary {
   ownerContributionsCentavos: number;
   transfersTotalCentavos: number;
   transferFeesCentavos: number;
+  receivedCentavos: number;
+  creditSalesCentavos: number;
+  creditUnpaidCentavos: number;
   dailySales: PeriodSalesRow[];
   monthlySales: PeriodSalesRow[];
   bestSellers: BestSellerRow[];

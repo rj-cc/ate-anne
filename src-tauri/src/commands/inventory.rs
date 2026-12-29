@@ -114,3 +114,15 @@ pub async fn record_damaged_lost(
 ) -> AppResult<ProductDetail> {
     run_db(db, move |conn| inventory::record_damaged_lost(conn, input)).await
 }
+
+#[tauri::command]
+pub async fn delete_product(
+    db: State<'_, Database>,
+    business_id: i64,
+    product_id: i64,
+) -> AppResult<inventory::DeleteProductResult> {
+    run_db(db, move |conn| {
+        inventory::delete_product(conn, business_id, product_id)
+    })
+    .await
+}

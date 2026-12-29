@@ -22,6 +22,8 @@ pub struct StockInDetail {
     pub business_id: i64,
     pub account_id: i64,
     pub account_name: String,
+    /// True for opening / initial stock that did not deduct money.
+    pub is_opening: bool,
     pub shipping_centavos: Centavos,
     pub lines_total_centavos: Centavos,
     pub total_centavos: Centavos,
@@ -283,12 +285,13 @@ pub fn find_stock_in_detail(
 ) -> AppResult<Option<StockInDetail>> {
     let hdr = conn
         .query_row(
-            "SELECT si.id, si.business_id, si.account_id, a.name,
+            "SELECT si.id, si.business_id, si.account_id,
+                    CASE WHEN si.is_opening = 1 THEN 'Opening stock (no payment)' ELSE a.name END,
                     si.shipping_centavos, si.lines_total_centavos, si.total_centavos,
                     si.supplier_note, si.occurred_at, si.local_date,
-                    si.status, si.voided_at, si.void_reason
+                    si.status, si.voided_at, si.void_reason, si.is_opening
              FROM stock_ins si
-             JOIN accounts a ON a.business_id = si.business_id AND a.id = si.account_id
+             LEFT JOIN accounts a ON a.business_id = si.business_id AND a.id = si.account_id
              WHERE si.business_id = ?1 AND si.id = ?2",
             params![business_id, stock_in_id],
             |row| {
@@ -296,7 +299,8 @@ pub fn find_stock_in_detail(
                     id: row.get(0)?,
                     business_id: row.get(1)?,
                     account_id: row.get(2)?,
-                    account_name: row.get(3)?,
+                    account_name: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    is_opening: row.get::<_, i64>(13)? == 1,
                     shipping_centavos: row.get(4)?,
                     lines_total_centavos: row.get(5)?,
                     total_centavos: row.get(6)?,

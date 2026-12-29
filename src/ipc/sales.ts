@@ -14,6 +14,9 @@ export interface SaleSummary {
   occurredAt: string;
   localDate: string;
   status: "posted" | "voided";
+  isCredit: boolean;
+  customerName: string | null;
+  balanceCentavos: number;
 }
 
 export interface SaleItemDetail {
@@ -62,6 +65,47 @@ export interface SaleDetail {
   payments: SalePaymentDetail[];
   accountEffects: AccountNetEffect[];
   receiptText: string;
+  isCredit: boolean;
+  customerName: string | null;
+  dueDate: string | null;
+  paidCentavos: number;
+  balanceCentavos: number;
+  collections: CreditPaymentDetail[];
+}
+
+export interface CreditPaymentDetail {
+  id: number;
+  accountId: number;
+  accountName: string;
+  amountCentavos: number;
+  note: string | null;
+  occurredAt: string;
+  localDate: string;
+  status: "posted" | "voided";
+}
+
+export interface PendingSale {
+  saleId: number;
+  receiptNo: number;
+  localDate: string;
+  dueDate: string | null;
+  customerName: string;
+  note: string | null;
+  totalCentavos: number;
+  paidCentavos: number;
+  balanceCentavos: number;
+}
+
+export interface PendingCustomer {
+  customerName: string;
+  totalOwedCentavos: number;
+  sales: PendingSale[];
+}
+
+export interface PendingPayments {
+  totalOwedCentavos: number;
+  customerCount: number;
+  customers: PendingCustomer[];
 }
 
 export interface SalesListResponse {
@@ -94,6 +138,10 @@ export function recordSale(input: {
   payments: { accountId: number; amountCentavos: number }[];
   changeAccountId?: number | null;
   note?: string;
+  localDate?: string | null;
+  isCredit?: boolean;
+  customerName?: string | null;
+  dueDate?: string | null;
 }): Promise<SaleDetail> {
   return invokeCommand<SaleDetail>("record_sale", { input });
 }
@@ -104,4 +152,23 @@ export function voidSale(businessId: number, saleId: number, reason: string): Pr
 
 export function shareReceiptText(title: string, text: string): Promise<{ shared: boolean; fallback: string | null }> {
   return invokeCommand<{ shared: boolean; fallback: string | null }>("share_receipt_text", { title, text });
+}
+
+export function collectCreditPayment(input: {
+  businessId: number;
+  saleId: number;
+  accountId: number;
+  amountCentavos: number;
+  note?: string | null;
+  localDate?: string | null;
+}): Promise<SaleDetail> {
+  return invokeCommand<SaleDetail>("collect_credit_payment", { input });
+}
+
+export function listPendingPayments(businessId: number): Promise<PendingPayments> {
+  return invokeCommand<PendingPayments>("list_pending_payments", { businessId });
+}
+
+export function listCustomerNames(businessId: number): Promise<string[]> {
+  return invokeCommand<string[]>("list_customer_names", { businessId });
 }

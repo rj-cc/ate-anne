@@ -306,6 +306,14 @@ pub fn restore_product(
     if existing.archived_at.is_none() {
         return Err(AppError::Conflict("Product is already active.".into()));
     }
+    let deleted: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM products WHERE business_id = ?1 AND id = ?2 AND deleted_at IS NOT NULL",
+        params![business_id, product_id],
+        |row| row.get(0),
+    )?;
+    if deleted == 1 {
+        return Err(AppError::NotFound("Product not found.".into()));
+    }
     tx.execute(
         "UPDATE products SET archived_at = NULL WHERE business_id = ?1 AND id = ?2",
         params![business_id, product_id],
@@ -574,4 +582,64 @@ pub fn record_damaged_lost(
 
     tx.commit()?;
     get_product_detail(conn, input.business_id, input.product_id)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteProductResult {
+    pub product_id: i64,
+    /// "removed" when the product had no history and was deleted outright,
+    /// "hidden" when it had history and was hidden while past records keep it.
+    pub outcome: String,
+    pub remaining_stock: i64,
+}
+
+/// Deletes a product. With no history it is removed outright; with history it is
+/// hidden from lists and pickers while past sales, stock buys and reports keep it.
+pub fn delete_product(
+    conn: &mut Connection,
+    business_id: i64,
+    product_id: i64,
+) -> AppResult<DeleteProductResult> {
+    let now = Utc::now().to_rfc3339();
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_active_business(&tx, business_id)?;
+    let existing = find_product(&tx, business_id, product_id)?
+        .ok_or_else(|| AppError::NotFound("Product not found.".into()))?;
+    let deleted: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM products WHERE business_id = ?1 AND id = ?2 AND deleted_at IS NOT NULL",
+        params![business_id, product_id],
+        |row| row.get(0),
+    )?;
+    if deleted == 1 {
+        return Err(AppError::NotFound("Product not found.".into()));
+    }
+    let history: i64 = tx.query_row(
+        "SELECT (SELECT COUNT(*) FROM sale_items WHERE business_id = ?1 AND product_id = ?2)
+              + (SELECT COUNT(*) FROM stock_in_lines WHERE business_id = ?1 AND product_id = ?2)
+              + (SELECT COUNT(*) FROM stock_movements WHERE business_id = ?1 AND product_id = ?2)
+              + (SELECT COUNT(*) FROM adjustments WHERE business_id = ?1 AND product_id = ?2)",
+        params![business_id, product_id],
+        |row| row.get(0),
+    )?;
+    let outcome = if history == 0 {
+        tx.execute(
+            "DELETE FROM products WHERE business_id = ?1 AND id = ?2",
+            params![business_id, product_id],
+        )?;
+        "removed"
+    } else {
+        tx.execute(
+            "UPDATE products SET deleted_at = ?1, archived_at = COALESCE(archived_at, ?1)
+             WHERE business_id = ?2 AND id = ?3",
+            params![now, business_id, product_id],
+        )?;
+        "hidden"
+    };
+    tx.commit()?;
+    Ok(DeleteProductResult {
+        product_id,
+        outcome: outcome.into(),
+        remaining_stock: existing.stock_qty,
+    })
 }

@@ -16,6 +16,7 @@ export interface StockInDetail {
   businessId: number;
   accountId: number;
   accountName: string;
+  isOpening: boolean;
   shippingCentavos: number;
   linesTotalCentavos: number;
   totalCentavos: number;
@@ -128,7 +129,8 @@ export function adjustBalance(input: {
 
 export function recordStockIn(input: {
   businessId: number;
-  accountId: number;
+  accountId?: number | null;
+  isOpening?: boolean;
   lines: { productId: number; qty: number; lineAmountCentavos: number }[];
   shippingCentavos?: number;
   supplierNote?: string;
@@ -198,4 +200,11 @@ export function recordTransfer(input: {
 
 export function voidTransfer(businessId: number, transferId: number): Promise<void> {
   return invokeCommand<void>("void_transfer", { businessId, transferId });
+}
+
+export function deleteAccount(
+  businessId: number,
+  accountId: number
+): Promise<{ accountId: number; outcome: "removed" | "archived" }> {
+  return invokeCommand("delete_account", { businessId, accountId });
 }

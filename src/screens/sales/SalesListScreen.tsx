@@ -7,11 +7,13 @@ export function SalesListScreen({
   businessId,
   currency,
   onNewSale,
+  onOpenPending,
   onOpenSale,
 }: {
   businessId: number;
   currency: string;
   onNewSale: () => void;
+  onOpenPending: () => void;
   onOpenSale: (saleId: number) => void;
 }) {
   const [sales, setSales] = useState<SaleSummary[]>([]);
@@ -48,6 +50,9 @@ export function SalesListScreen({
     <div className="screen-pad">
       <button type="button" className="big-btn primary" onClick={onNewSale}>
         + Record a sale
+      </button>
+      <button type="button" className="big-btn" style={{ marginTop: 8 }} onClick={onOpenPending}>
+        Pending payments (utang)
       </button>
 
       <ErrorBanner message={error} />
@@ -111,6 +116,11 @@ export function SalesListScreen({
                   {s.status === "voided"
                     ? " · VOIDED"
                     : " · Tubo " + formatCentavos(s.profitCentavos, currency)}
+                  {s.status !== "voided" && s.isCredit && s.balanceCentavos > 0
+                    ? " · Pending " + formatCentavos(s.balanceCentavos, currency) + (s.customerName ? " (" + s.customerName + ")" : "")
+                    : s.isCredit
+                    ? " · Utang"
+                    : ""}
                 </div>
               </div>
               <div style={{ fontWeight: 700, whiteSpace: "nowrap" }}>

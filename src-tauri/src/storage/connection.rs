@@ -30,7 +30,7 @@ impl Database {
         }
         let mut conn = Connection::open(path)?;
         configure_connection(&mut conn)?;
-        run_migrations(&mut conn)?;
+        run_migrations_with_fk_off(&mut conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             db_path: Some(path.to_path_buf()),
@@ -40,7 +40,7 @@ impl Database {
     pub fn open_in_memory() -> AppResult<Self> {
         let mut conn = Connection::open_in_memory()?;
         configure_connection(&mut conn)?;
-        run_migrations(&mut conn)?;
+        run_migrations_with_fk_off(&mut conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             db_path: None,
@@ -96,7 +96,7 @@ impl Database {
         let reopen = |target: &Path| -> AppResult<Connection> {
             let mut fresh = Connection::open(target)?;
             configure_connection(&mut fresh)?;
-            run_migrations(&mut fresh)?;
+            run_migrations_with_fk_off(&mut fresh)?;
             Ok(fresh)
         };
 
@@ -136,6 +136,21 @@ impl Database {
             }
         }
     }
+}
+
+/// Schema v2 rebuilds the accounts table, so foreign key enforcement is paused
+/// while migrations run and switched back on afterwards.
+fn run_migrations_with_fk_off(conn: &mut Connection) -> AppResult<()> {
+    conn.pragma_update(None, "foreign_keys", "OFF")?;
+    let result = run_migrations(conn);
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    let fk: i64 = conn.query_row("PRAGMA foreign_keys;", [], |row| row.get(0))?;
+    if fk != 1 {
+        return Err(AppError::Internal(
+            "SQLite foreign_keys pragma failed to enable.".into(),
+        ));
+    }
+    result
 }
 
 pub fn configure_connection(conn: &mut Connection) -> AppResult<()> {

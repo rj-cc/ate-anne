@@ -27,6 +27,7 @@ export function StockInScreen({
   const [shipping, setShipping] = useState("");
   const [accountId, setAccountId] = useState<number>(accounts[0]?.id ?? 0);
   const [supplierNote, setSupplierNote] = useState("");
+  const [isOpening, setIsOpening] = useState(false);
   const { busy, runLocked } = useSubmitLock();
   const [error, setError] = useState("");
 
@@ -85,7 +86,8 @@ export function StockInScreen({
     await runLocked(async () => { try {
       const saved = await recordStockIn({
         businessId,
-        accountId,
+        accountId: isOpening ? null : accountId,
+        isOpening,
         lines: parsedLines,
         shippingCentavos,
         supplierNote: supplierNote.trim() || undefined,
@@ -102,6 +104,21 @@ export function StockInScreen({
         Record one or more products bought together. The full total (including shipping) is deducted
         once from the chosen account, and shipping is split across items by cost share.
       </Note>
+      <SectionLabel>What kind of stock is this?</SectionLabel>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className={!isOpening ? "chip active" : "chip"} onClick={() => setIsOpening(false)}>
+          New purchase (paid from an account)
+        </button>
+        <button type="button" className={isOpening ? "chip active" : "chip"} onClick={() => setIsOpening(true)}>
+          Opening / initial stock (no payment)
+        </button>
+      </div>
+      {isOpening ? (
+        <Note>
+          Use this to enter stock your business already had, for example when you start using Ate Anne.
+          Stock and its cost are added, but no money is deducted from any account and it is not counted as spending.
+        </Note>
+      ) : null}
       <ErrorBanner message={error} />
 
       {products.length === 0 ? (
@@ -183,6 +200,8 @@ export function StockInScreen({
             />
           </label>
 
+          {!isOpening ? (
+          <>
           <SectionLabel>Paid from account</SectionLabel>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {accounts.map((a) => (
@@ -196,6 +215,8 @@ export function StockInScreen({
               </button>
             ))}
           </div>
+          </>
+          ) : null}
 
           <label className="field-label">
             Supplier or note (optional)
@@ -212,11 +233,11 @@ export function StockInScreen({
           <div className="card">
             <KV k="Items subtotal" v={formatCentavos(linesTotal, currency)} />
             <KV k="Shipping fee" v={formatCentavos(shippingCentavos, currency)} />
-            <KV k="Total deducted" v={formatCentavos(grandTotal, currency)} strong />
+            <KV k={isOpening ? "Total cost added to stock (no payment)" : "Total deducted"} v={formatCentavos(grandTotal, currency)} strong />
           </div>
 
           <button type="submit" className="big-btn primary" style={{ marginTop: 14 }} disabled={busy}>
-            {busy ? "Saving..." : "Save Stock in · " + formatCentavos(grandTotal, currency)}
+            {busy ? "Saving..." : (isOpening ? "Save opening stock · " : "Save Stock in · ") + formatCentavos(grandTotal, currency)}
           </button>
         </>
       )}

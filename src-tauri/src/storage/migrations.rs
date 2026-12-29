@@ -3,7 +3,10 @@ use rusqlite::Connection;
 use rusqlite_migration::{Migrations, M};
 
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(include_str!("../../migrations/0001_init.sql"))])
+    Migrations::new(vec![
+        M::up(include_str!("../../migrations/0001_init.sql")),
+        M::up(include_str!("../../migrations/0002_v1_1.sql")).foreign_key_check(),
+    ])
 }
 
 pub fn run_migrations(conn: &mut Connection) -> AppResult<()> {

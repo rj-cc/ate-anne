@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 1;
+pub const CURRENT_SCHEMA_VERSION: i64 = 2;
 pub const BACKUP_REMINDER_DAYS: i64 = 7;
 
 const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
@@ -22,6 +22,7 @@ const DATA_TABLES: &[&str] = &[
     "sale_payments",
     "stock_ins",
     "stock_in_lines",
+    "credit_payments",
     "stock_movements",
     "expenses",
     "owner_entries",
@@ -432,7 +433,7 @@ pub fn validate_backup_file_info(path: &Path) -> AppResult<ValidatedBackupInfo> 
     let user_version: i64 = conn
         .query_row("PRAGMA user_version;", [], |row| row.get(0))
         .unwrap_or(0);
-    if user_version < 1 || user_version > CURRENT_SCHEMA_VERSION {
+    if !(1..=CURRENT_SCHEMA_VERSION).contains(&user_version) {
         return Err(AppError::Validation(format!(
             "This backup is from a newer or unsupported version of Ate Anne (format {user_version})."
         )));

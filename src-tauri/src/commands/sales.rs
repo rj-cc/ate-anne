@@ -81,3 +81,42 @@ pub async fn share_receipt_text(
     .await
     .map_err(|e| AppError::Internal(format!("Background task failed: {e}")))?
 }
+
+#[tauri::command]
+pub async fn collect_credit_payment(
+    db: State<'_, Database>,
+    input: sales::CollectCreditInput,
+) -> AppResult<SaleDetail> {
+    run_db(db, move |conn| sales::collect_credit_payment(conn, input)).await
+}
+
+#[tauri::command]
+pub async fn list_pending_payments(
+    db: State<'_, Database>,
+    business_id: i64,
+) -> AppResult<sales::PendingPayments> {
+    run_db(db, move |conn| {
+        sales::list_pending_payments(conn, business_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_customer_names(
+    db: State<'_, Database>,
+    business_id: i64,
+) -> AppResult<Vec<String>> {
+    run_db(db, move |conn| {
+        sales::list_customer_names(conn, business_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn open_releases_page(
+    app: AppHandle,
+) -> AppResult<crate::mobile_bridge::OpenReleasesResult> {
+    tauri::async_runtime::spawn_blocking(move || crate::mobile_bridge::open_releases_page(&app))
+        .await
+        .map_err(|e| AppError::Internal(format!("Background task failed: {e}")))?
+}

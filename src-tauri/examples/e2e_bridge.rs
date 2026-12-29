@@ -130,6 +130,32 @@ fn dispatch(db: &Database, cmd: &str, args: Value) -> AppResult<Value> {
             let reason = args["reason"].as_str().unwrap_or("").to_string();
             json!(db.with_conn(|c| sales::void_sale(c, business_id, sale_id, &reason))?)
         }
+        "collect_credit_payment" => {
+            let input: sales::CollectCreditInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| sales::collect_credit_payment(c, input))?)
+        }
+        "list_pending_payments" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            json!(db.with_conn(|c| sales::list_pending_payments(c, business_id))?)
+        }
+        "list_customer_names" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            json!(db.with_conn(|c| sales::list_customer_names(c, business_id))?)
+        }
+        "delete_product" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let product_id = args["productId"].as_i64().unwrap();
+            json!(db.with_conn(|c| inventory::delete_product(c, business_id, product_id))?)
+        }
+        "delete_account" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let account_id = args["accountId"].as_i64().unwrap();
+            json!(db.with_conn(|c| finance::delete_account(c, business_id, account_id))?)
+        }
+        "open_releases_page" => {
+            json!({ "opened": false, "url": "https://github.com/rj-cc/ate-anne/releases" })
+        }
         "share_receipt_text" => json!({ "shared": false, "fallback": "clipboard" }),
         "get_cash_bank_overview" => {
             let business_id = args["businessId"].as_i64().unwrap();

@@ -155,9 +155,9 @@ pub fn list_products(
     };
 
     let archive_clause = if include_archived {
-        ""
+        "AND p.deleted_at IS NULL"
     } else {
-        "AND p.archived_at IS NULL"
+        "AND p.archived_at IS NULL AND p.deleted_at IS NULL"
     };
 
     let search_pattern = search

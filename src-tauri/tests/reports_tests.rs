@@ -109,6 +109,9 @@ fn large_dataset_reports_match_ledger_sums_and_run_fast() {
             let sale = sales::record_sale(
                 conn,
                 RecordSaleInput {
+                    is_credit: None,
+                    customer_name: None,
+                    due_date: None,
                     business_id: biz_id,
                     items: vec![
                         NewSaleItemInput {
@@ -159,8 +162,9 @@ fn large_dataset_reports_match_ledger_sums_and_run_fast() {
         finance::record_stock_in(
             conn,
             RecordStockInInput {
+                is_opening: None,
                 business_id: biz_id,
-                account_id: cash_id,
+                account_id: Some(cash_id),
                 shipping_centavos: Some(5000),
                 supplier_note: Some("Supplier A".into()),
                 local_date: Some("2026-12-29".into()),

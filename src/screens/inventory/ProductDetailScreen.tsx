@@ -4,6 +4,7 @@ import { extractErrorMessage } from "../../ipc/business";
 import {
   adjustStock,
   archiveProduct,
+  deleteProduct,
   getProductDetail,
   parseMoneyToCentavos,
   recordDamagedLost,
@@ -14,7 +15,7 @@ import {
 } from "../../ipc/inventory";
 import { ProductFormModal, type ProductFormData } from "./ProductFormModal";
 
-type ActiveModal = "opening" | "adjust" | "damaged" | "edit" | null;
+type ActiveModal = "opening" | "adjust" | "damaged" | "edit" | "delete" | null;
 
 function movementLabel(t: string): string {
   switch (t) {
@@ -33,16 +34,34 @@ export function ProductDetailScreen({
   businessId,
   productId,
   currency,
+  onDeleted,
 }: {
   businessId: number;
   productId: number;
   currency: string;
+  onDeleted?: () => void;
 }) {
   const [detail, setDetail] = useState<ProductDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const { busy, runLocked } = useSubmitLock();
   const [error, setError] = useState("");
+
   const [modal, setModal] = useState<ActiveModal>(null);
+  const [deleteError, setDeleteError] = useState("");
+
+  const handleDelete = async () => {
+    await runLocked(async () => {
+      setDeleteError("");
+      try {
+        await deleteProduct(businessId, productId);
+        setModal(null);
+        onDeleted?.();
+      } catch (err) {
+        setDeleteError(extractErrorMessage(err));
+      }
+    });
+  };
+
   const [modalError, setModalError] = useState("");
 
   // Form states
@@ -293,6 +312,44 @@ export function ProductDetailScreen({
           {p.archivedAt ? "Restore product" : "Archive product"}
         </button>
       </div>
+
+      <div style={{ marginTop: 10 }}>
+        <button
+          type="button"
+          className="big-btn danger"
+          disabled={busy}
+          onClick={() => {
+            setDeleteError("");
+            setModal("delete");
+          }}
+        >
+          Delete product
+        </button>
+      </div>
+
+      {modal === "delete" ? (
+        <ModalSheet
+          title={"Delete " + p.name + "?"}
+          subtitle="The product will disappear from lists and pickers. Past sales and reports keep its name."
+          onClose={() => setModal(null)}
+        >
+          {p.stockQty > 0 ? (
+            <Note>
+              This product still has {p.stockQty} in stock (value {formatCentavos(p.stockValueCentavos, currency)}).
+              Deleting it removes that stock from your inventory.
+            </Note>
+          ) : null}
+          <ErrorBanner message={deleteError} />
+          <div className="row-actions">
+            <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>
+              Cancel
+            </button>
+            <button type="button" className="big-btn danger" onClick={() => void handleDelete()} disabled={busy}>
+              {busy ? "Deleting..." : "Delete product"}
+            </button>
+          </div>
+        </ModalSheet>
+      ) : null}
 
       <SectionLabel>Stock movement history ({detail.movements.length})</SectionLabel>
       {detail.movements.length === 0 ? (

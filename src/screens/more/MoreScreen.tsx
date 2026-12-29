@@ -1,6 +1,10 @@
+import { useState } from "react";
 import mascotMain from "../../assets/mascot-main.png";
 import { BrandLogo } from "../../components/BrandLogo";
 import { SectionLabel } from "../../components/Ui";
+import { invokeCommand } from "../../ipc/client";
+
+const RELEASES_URL = "https://github.com/rj-cc/ate-anne/releases";
 
 export function MoreScreen({
   businessName,
@@ -23,8 +27,21 @@ export function MoreScreen({
   onOpenSettings: () => void;
   onOpenBackup: () => void;
 }) {
+  const [releaseNote, setReleaseNote] = useState("");
+  const checkReleases = async () => {
+    setReleaseNote("");
+    try {
+      const res = await invokeCommand<{ opened: boolean; url: string }>("open_releases_page");
+      if (!res.opened) {
+        setReleaseNote("Could not open a browser. Visit " + RELEASES_URL + " in your browser.");
+      }
+    } catch {
+      setReleaseNote("Could not open a browser. Visit " + RELEASES_URL + " in your browser.");
+    }
+  };
+
   return (
-    <div className="screen-pad">
+    <div className="screen-pad" style={{ paddingBottom: 96 }}>
       <SectionLabel>Operations</SectionLabel>
       <div className="card">
         <button type="button" className="row-btn" onClick={onOpenProducts}>
@@ -97,7 +114,16 @@ export function MoreScreen({
         />
         <div style={{ flex: 1 }}>
           <BrandLogo height={34} />
-          <div className="muted">Version 1.0.0 · Offline sales and inventory</div>
+          <div className="muted">Version 1.1.0 · Offline sales and inventory</div>
+          <button type="button" className="chip" style={{ marginTop: 8 }} onClick={() => void checkReleases()}>
+            Check for new releases
+          </button>
+          <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
+            Install the new APK over this app to keep your data. Don&apos;t uninstall first.
+          </div>
+          {releaseNote ? (
+            <div className="muted" style={{ marginTop: 6, fontSize: 12, overflowWrap: "anywhere" }}>{releaseNote}</div>
+          ) : null}
           <div className="muted">Your records stay on this phone.</div>
         </div>
       </div>

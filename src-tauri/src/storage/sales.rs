@@ -19,6 +19,10 @@ pub struct SaleSummary {
     pub occurred_at: String,
     pub local_date: String,
     pub status: String,
+    pub is_credit: bool,
+    pub customer_name: Option<String>,
+    /// Amount still owed on a posted credit sale (0 otherwise).
+    pub balance_centavos: Centavos,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +79,27 @@ pub struct SaleDetail {
     pub payments: Vec<SalePaymentDetail>,
     pub account_effects: Vec<AccountNetEffect>,
     pub receipt_text: String,
+    pub is_credit: bool,
+    pub customer_name: Option<String>,
+    pub due_date: Option<String>,
+    /// Down payment plus later collections.
+    pub paid_centavos: Centavos,
+    /// Still owed. 0 when fully paid or voided.
+    pub balance_centavos: Centavos,
+    pub collections: Vec<CreditPaymentDetail>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditPaymentDetail {
+    pub id: i64,
+    pub account_id: i64,
+    pub account_name: String,
+    pub amount_centavos: Centavos,
+    pub note: Option<String>,
+    pub occurred_at: String,
+    pub local_date: String,
+    pub status: String,
 }
 
 pub fn list_sales(
@@ -99,7 +124,13 @@ pub fn list_sales(
                 COALESCE(SUM(si.cogs_centavos), 0) AS cogs,
                 COALESCE(SUM(si.qty), 0) AS item_count,
                 COALESCE(GROUP_CONCAT(p.name, ', '), '') AS preview,
-                s.note, s.occurred_at, s.local_date, s.status
+                s.note, s.occurred_at, s.local_date, s.status,
+                s.is_credit, s.customer_name,
+                CASE WHEN s.is_credit = 1 AND s.status = 'posted' THEN
+                  s.total_centavos
+                  - COALESCE((SELECT SUM(sp.amount_centavos) FROM sale_payments sp WHERE sp.business_id = s.business_id AND sp.sale_id = s.id), 0)
+                  - COALESCE((SELECT SUM(cp.amount_centavos) FROM credit_payments cp WHERE cp.business_id = s.business_id AND cp.sale_id = s.id AND cp.status = 'posted'), 0)
+                ELSE 0 END AS balance
          FROM sales s
          LEFT JOIN sale_items si ON si.business_id = s.business_id AND si.sale_id = s.id
          LEFT JOIN products p ON p.business_id = si.business_id AND p.id = si.product_id
@@ -110,7 +141,7 @@ pub fn list_sales(
                  OR lower(COALESCE(s.note, '')) LIKE ?3
                  OR lower(COALESCE(GROUP_CONCAT(p.name, ', '), '')) LIKE ?3
                  OR CAST(s.receipt_no AS TEXT) LIKE ?3)
-         ORDER BY s.occurred_at DESC, s.id DESC
+         ORDER BY s.local_date DESC, s.occurred_at DESC, s.id DESC
          LIMIT ?4 OFFSET ?5",
     )?;
 
@@ -133,6 +164,9 @@ pub fn list_sales(
                 occurred_at: row.get(9)?,
                 local_date: row.get(10)?,
                 status: row.get(11)?,
+                is_credit: row.get::<_, i64>(12)? == 1,
+                customer_name: row.get(13)?,
+                balance_centavos: row.get(14)?,
             })
         },
     )?;

@@ -32,6 +32,7 @@ import { ReportsScreen } from "./screens/reports/ReportsScreen";
 import { NewSaleScreen } from "./screens/sales/NewSaleScreen";
 import { SaleDetailScreen } from "./screens/sales/SaleDetailScreen";
 import { SalesListScreen } from "./screens/sales/SalesListScreen";
+import { PendingPaymentsScreen } from "./screens/sales/PendingPaymentsScreen";
 import { SettingsScreen } from "./screens/settings/SettingsScreen";
 
 type Screen =
@@ -40,6 +41,7 @@ type Screen =
   | "sales"
   | "newSale"
   | "saleDetail"
+  | "pending"
   | "inventory"
   | "productDetail"
   | "stockIn"
@@ -69,6 +71,7 @@ const TITLES: Record<Screen, string> = {
   sales: "Sales",
   newSale: "New sale",
   saleDetail: "Sale details",
+  pending: "Pending payments",
   inventory: "Inventory",
   productDetail: "Product details",
   stockIn: "Stock in",
@@ -86,6 +89,7 @@ const TITLES: Record<Screen, string> = {
 const BACK_TO: Partial<Record<Screen, Screen>> = {
   newSale: "sales",
   saleDetail: "sales",
+  pending: "sales",
   productDetail: "inventory",
   stockIn: "inventory",
   stockInDetail: "cashBank",
@@ -100,7 +104,7 @@ const BACK_TO: Partial<Record<Screen, Screen>> = {
 function tabFor(screen: Screen): Tab | null {
   if (screen === "picker") return null;
   if (screen === "dashboard") return "dashboard";
-  if (screen === "sales" || screen === "newSale" || screen === "saleDetail") return "sales";
+  if (screen === "sales" || screen === "newSale" || screen === "saleDetail" || screen === "pending") return "sales";
   if (screen === "inventory" || screen === "productDetail" || screen === "stockIn") return "inventory";
   if (screen === "reports") return "reports";
   return "more";
@@ -130,6 +134,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>("picker");
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
   const [selectedSaleId, setSelectedSaleId] = useState<number | null>(null);
+  const [saleBackTo, setSaleBackTo] = useState<Screen>("sales");
   const [selectedStockInId, setSelectedStockInId] = useState<number | null>(null);
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [activeDetail, setActiveDetail] = useState<BusinessDetail | null>(null);
@@ -183,7 +188,7 @@ export default function App() {
         void handleClosePickerRestore();
         return true;
       }
-      const backTarget = BACK_TO[screen];
+      const backTarget = screen === "saleDetail" ? saleBackTo : BACK_TO[screen];
       if (backTarget) {
         navigate(backTarget);
         return true;
@@ -426,6 +431,7 @@ export default function App() {
           <DashboardScreen
             detail={activeDetail}
             onNewSale={() => navigate("newSale")}
+            onOpenPending={() => navigate("pending")}
             onOpenSale={(saleId) => {
               setSelectedSaleId(saleId);
               navigate("saleDetail");
@@ -442,8 +448,22 @@ export default function App() {
             businessId={activeDetail.business.id}
             currency={activeDetail.settings.currency}
             onNewSale={() => navigate("newSale")}
+            onOpenPending={() => navigate("pending")}
             onOpenSale={(sid) => {
               setSelectedSaleId(sid);
+              setSaleBackTo("sales");
+              navigate("saleDetail");
+            }}
+          />
+        ) : null}
+
+        {screen === "pending" && activeDetail ? (
+          <PendingPaymentsScreen
+            businessId={activeDetail.business.id}
+            currency={activeDetail.settings.currency}
+            onOpenSale={(sid) => {
+              setSelectedSaleId(sid);
+              setSaleBackTo("pending");
               navigate("saleDetail");
             }}
           />
@@ -467,6 +487,7 @@ export default function App() {
             businessId={activeDetail.business.id}
             saleId={selectedSaleId}
             currency={activeDetail.settings.currency}
+            accounts={activeDetail.accounts}
             onMutated={() => void refreshActiveDetail(activeDetail.business.id)}
           />
         ) : null}
@@ -488,6 +509,7 @@ export default function App() {
             businessId={activeDetail.business.id}
             productId={selectedProductId}
             currency={activeDetail.settings.currency}
+            onDeleted={() => navigate("inventory")}
           />
         ) : null}
 

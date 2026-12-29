@@ -26,6 +26,12 @@ pub struct DashboardSummary {
     pub recent_sales: Vec<SaleSummary>,
     pub last_backup_at: Option<String>,
     pub backup_overdue: bool,
+    /// Net money from sales that entered accounts today (by the date the money arrived).
+    pub today_received_centavos: Centavos,
+    pub month_received_centavos: Centavos,
+    /// Total still owed by customers on posted credit (utang) sales, all dates.
+    pub pending_payments_centavos: Centavos,
+    pub pending_payments_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,11 +81,36 @@ pub struct ReportSummary {
     pub owner_contributions_centavos: Centavos,
     pub transfers_total_centavos: Centavos,
     pub transfer_fees_centavos: Centavos,
+    /// Net money from sales that entered accounts in the period (by the date the money arrived).
+    pub received_centavos: Centavos,
+    /// Credit (utang) sales in the period that are still unpaid, in part or in full.
+    pub credit_sales_centavos: Centavos,
+    /// Still owed on credit sales made in the period.
+    pub credit_unpaid_centavos: Centavos,
     pub daily_sales: Vec<PeriodSalesRow>,
     pub monthly_sales: Vec<PeriodSalesRow>,
     pub best_sellers: Vec<BestSellerRow>,
     pub sales_by_payment_method: Vec<PaymentMethodRow>,
 }
+
+/// Net sales money that arrived in accounts between two dates (inclusive), by the
+/// date the money arrived. Voided sales are excluded, so their reversals are too.
+fn received_between(conn: &Connection, business_id: i64, from: &str, to: &str) -> AppResult<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(SUM(m.amount_centavos), 0)
+         FROM money_entries m
+         JOIN sales s ON m.ref_table = 'sales' AND s.business_id = m.business_id AND s.id = m.ref_id
+         WHERE m.business_id = ?1 AND s.status = 'posted'
+           AND m.entry_type IN ('sale_payment', 'sale_change')
+           AND m.local_date >= ?2 AND m.local_date <= ?3",
+        params![business_id, from, to],
+        |row| row.get(0),
+    )?)
+}
+
+const OWED_SQL: &str = "s.total_centavos
+    - COALESCE((SELECT SUM(sp.amount_centavos) FROM sale_payments sp WHERE sp.business_id = s.business_id AND sp.sale_id = s.id), 0)
+    - COALESCE((SELECT SUM(cp.amount_centavos) FROM credit_payments cp WHERE cp.business_id = s.business_id AND cp.sale_id = s.id AND cp.status = 'posted'), 0)";
 
 pub fn query_dashboard_summary(
     conn: &Connection,
@@ -163,7 +194,7 @@ pub fn query_dashboard_summary(
                 COALESCE(SUM(CASE WHEN stock_qty > 0 AND stock_qty <= COALESCE(low_stock_threshold, ?2) THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(stock_value_centavos), 0)
              FROM products
-             WHERE business_id = ?1 AND archived_at IS NULL",
+             WHERE business_id = ?1 AND archived_at IS NULL AND deleted_at IS NULL",
             params![business_id, default_threshold],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
@@ -203,6 +234,20 @@ pub fn query_dashboard_summary(
         true
     };
 
+    let today_received_centavos = received_between(conn, business_id, today_date, today_date)?;
+    let month_start = format!("{month_prefix}-01");
+    let month_received_centavos = received_between(conn, business_id, &month_start, today_date)?;
+    let (pending_payments_centavos, pending_payments_count): (i64, i64) = conn.query_row(
+        &format!(
+            "SELECT COALESCE(SUM(owed), 0), COUNT(*) FROM (
+               SELECT {OWED_SQL} AS owed FROM sales s
+               WHERE s.business_id = ?1 AND s.is_credit = 1 AND s.status = 'posted'
+             ) WHERE owed > 0"
+        ),
+        params![business_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+
     Ok(DashboardSummary {
         today_date: today_date.to_string(),
         month_prefix: month_prefix.to_string(),
@@ -222,6 +267,10 @@ pub fn query_dashboard_summary(
         recent_sales,
         last_backup_at,
         backup_overdue,
+        today_received_centavos,
+        month_received_centavos,
+        pending_payments_centavos,
+        pending_payments_count,
     })
 }
 
@@ -275,7 +324,7 @@ pub fn query_report_summary(
     let stock_buys_centavos: i64 = conn.query_row(
         "SELECT COALESCE(SUM(total_centavos), 0)
          FROM stock_ins
-         WHERE business_id = ?1 AND status = 'posted'
+         WHERE business_id = ?1 AND status = 'posted' AND is_opening = 0
            AND local_date >= ?2 AND local_date <= ?3",
         params![business_id, from_date, to_date],
         |row| row.get(0),
@@ -423,6 +472,19 @@ pub fn query_report_summary(
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
+    let received_centavos = received_between(conn, business_id, from_date, to_date)?;
+    let (credit_sales_centavos, credit_unpaid_centavos): (i64, i64) = conn.query_row(
+        &format!(
+            "SELECT COALESCE(SUM(s.total_centavos), 0),
+                    COALESCE(SUM(CASE WHEN {OWED_SQL} > 0 THEN {OWED_SQL} ELSE 0 END), 0)
+             FROM sales s
+             WHERE s.business_id = ?1 AND s.is_credit = 1 AND s.status = 'posted'
+               AND s.local_date >= ?2 AND s.local_date <= ?3"
+        ),
+        params![business_id, from_date, to_date],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+
     Ok(ReportSummary {
         from_date: from_date.to_string(),
         to_date: to_date.to_string(),
@@ -438,6 +500,9 @@ pub fn query_report_summary(
         owner_contributions_centavos,
         transfers_total_centavos,
         transfer_fees_centavos,
+        received_centavos,
+        credit_sales_centavos,
+        credit_unpaid_centavos,
         daily_sales,
         monthly_sales,
         best_sellers,

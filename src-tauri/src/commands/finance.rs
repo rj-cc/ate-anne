@@ -160,3 +160,15 @@ pub async fn void_transfer(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn delete_account(
+    db: State<'_, Database>,
+    business_id: i64,
+    account_id: i64,
+) -> AppResult<finance::DeleteAccountResult> {
+    run_db(db, move |conn| {
+        finance::delete_account(conn, business_id, account_id)
+    })
+    .await
+}

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rj-cc/ate-anne/releases/download/v1.0.0/ate-anne-v1.0.0-arm64.apk"><strong>⬇ Download Ate Anne v1.0.0 for Android (APK)</strong></a>
+  <a href="https://github.com/rj-cc/ate-anne/releases/download/v1.1.0/ate-anne-v1.1.0-arm64.apk"><strong>⬇ Download Ate Anne v1.1.0 for Android (APK)</strong></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/rj-cc/ate-anne/releases">All releases</a>
 </p>
@@ -24,28 +24,37 @@ Ate Anne keeps daily sales, weighted-average inventory cost, Cash/GCash/Maya/Ban
 - **Weighted-average inventory costing** — Exact integer-centavo costing, negative-stock prevention, one-time starting stock, counted stock adjustments, damaged/lost write-offs, and low-stock / out-of-stock alerts.
 - **Multi-line Stock in & Cash/Bank ledger** — Buy multiple items in one trip with pro-rata shipping allocation, account-to-account transfers (with optional transfer fees logged as expenses), counted balance adjustments, business expenses, and owner withdrawals/contributions kept separate from business profit.
 - **Dashboard, Reports & CSV Export** — Today's sales, monthly sales and net profit (*tubo*), sales by payment method (net of *sukli*, zero double-counting), best sellers, daily/monthly breakdowns, and UTF-8 BOM CSV export via Android's file picker for Excel and Google Sheets.
+- **Opening / initial stock** — In Stock in, choose **Opening / initial stock (no payment)** to enter stock your business already had. Stock and its cost are added (and used for average cost and profit), but no money leaves any account and it is not counted as spending. Works for multi-product stock in, and is labeled in history, reports, CSV, and backups.
+- **Sale date** — Record a sale on the day it happened, even if you enter it later. The date defaults to today; earlier dates are allowed and future dates are not. Reports, history, and the dashboard use the chosen date.
+- **Pending payments (*utang*)** — Record a sale whose payment is still pending: enter the customer name (with suggestions from earlier customers), an optional due date and note, and an optional partial down payment. Stock is deducted at the sale time and only money actually received enters an account. **Pending payments (utang)** on the Sales screen lists unpaid sales grouped by customer with totals. Collect later into any account, in full or in parts; payments above the remaining balance are refused. Voiding the sale reverses its down payment and collections.
+- **Delete products and accounts** — Delete a product with confirmation (you are warned if stock remains). A product with no history is removed; one with history is hidden while past sales and reports keep its name, and its name can be used again. Delete an account, including defaults like Bank: unused accounts are removed, used accounts with a zero balance are hidden while history keeps their name, and an account with a balance must be transferred or settled first. At least one account always stays.
+- **Check for new releases** — A button on the More screen, next to the installed version, opens the GitHub releases page in your browser. The app itself makes no network check and still has no `INTERNET` permission.
 - **Verified offline Backup, Restore & Record Check** — Single-file backups saved outside the app through Android's Storage Access Framework with automatic read-back verification, restore from the Backup screen or first-run Welcome screen (with validation, automatic safety copy, and rollback), backup sharing, 7-day backup reminder, and a built-in record health check.
 
 ## Screenshots
 
 *All screenshots below use fictional sample data ("Kanto Mart").*
 
-| Dashboard | Inventory | Reports | Backup & Integrity |
+| Dashboard | Pending payments | New sale (utang) | Backup & Integrity |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/dashboard.png" alt="Ate Anne Dashboard" width="210" /> | <img src="docs/screenshots/inventory.png" alt="Ate Anne Inventory" width="210" /> | <img src="docs/screenshots/reports.png" alt="Ate Anne Reports" width="210" /> | <img src="docs/screenshots/backup.png" alt="Ate Anne Backup & Integrity" width="210" /> |
+| <img src="docs/screenshots/dashboard.png" alt="Ate Anne Dashboard" width="210" /> | <img src="docs/screenshots/pending-payments.png" alt="Ate Anne Pending payments" width="210" /> | <img src="docs/screenshots/new-sale-pending.png" alt="Ate Anne new sale with pending payment" width="210" /> | <img src="docs/screenshots/backup.png" alt="Ate Anne Backup & Integrity" width="210" /> |
 
 ## Releases & Installing on Android
 
 Pre-built signed arm64 APKs and SHA-256 checksums are published on the **[GitHub Releases](https://github.com/rj-cc/ate-anne/releases)** page. Ate Anne requires Android 7.0 (API 24) or newer.
 
-1. Download **[ate-anne-v1.0.0-arm64.apk](https://github.com/rj-cc/ate-anne/releases/download/v1.0.0/ate-anne-v1.0.0-arm64.apk)** (plus [`ate-anne-v1.0.0-checksums.sha256`](https://github.com/rj-cc/ate-anne/releases/download/v1.0.0/ate-anne-v1.0.0-checksums.sha256) if you want to verify the file), or pick a newer version from **[Releases](https://github.com/rj-cc/ate-anne/releases)**.
+1. Download **[ate-anne-v1.1.0-arm64.apk](https://github.com/rj-cc/ate-anne/releases/download/v1.1.0/ate-anne-v1.1.0-arm64.apk)** (plus [`ate-anne-v1.1.0-checksums.sha256`](https://github.com/rj-cc/ate-anne/releases/download/v1.1.0/ate-anne-v1.1.0-checksums.sha256) if you want to verify the file), or pick a newer version from **[Releases](https://github.com/rj-cc/ate-anne/releases)**.
 2. On your Android phone, open the downloaded `.apk` file and allow **Install unknown apps** for your browser or file manager when prompted.
 3. Open **Ate Anne** and add your first business (or tap **Restore from backup** to bring in an existing backup). The app starts completely empty—no sample data is preloaded.
+
+### Updating from v1.0.0
+
+Install the new APK **over** the installed app. Do **not** uninstall first: uninstalling (or clearing the app's storage) erases the records kept inside the app. Your v1.0.0 data is upgraded automatically, and v1.0.0 backups can still be restored. It is still wise to save a backup before updating. To see whether a newer version exists, tap **Check for new releases** on the More screen.
 
 ### Verifying the download (optional)
 
 ```bash
-sha256sum -c ate-anne-v1.0.0-checksums.sha256
+sha256sum -c ate-anne-v1.1.0-checksums.sha256
 ```
 
 ## Building from Source
@@ -73,7 +82,7 @@ Configure your signing keystore outside the repository (see [docs/BUILD.md](docs
 
 ```bash
 export ATE_ANNE_KEYSTORE_PROPERTIES=/path/to/keystore.properties
-./scripts/set-version.sh 1.0.0 2
+./scripts/set-version.sh 1.1.0 1001000
 ./scripts/release.sh ./release-out
 ```
 

@@ -84,8 +84,9 @@ fn multi_line_stock_in_shipping_allocation_and_void() {
             record_stock_in(
                 c,
                 RecordStockInInput {
+                    is_opening: None,
                     business_id: biz.business.id,
-                    account_id: cash_id,
+                    account_id: Some(cash_id),
                     lines: vec![
                         StockInLineInput {
                             product_id: p1.id,

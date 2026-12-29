@@ -68,6 +68,9 @@ fn split_payment_with_sukli_from_another_account_and_void_reversal() {
             record_sale(
                 c,
                 RecordSaleInput {
+                    is_credit: None,
+                    customer_name: None,
+                    due_date: None,
                     business_id: biz.business.id,
                     items: vec![NewSaleItemInput {
                         product_id: prod.id,
@@ -241,6 +244,9 @@ fn historical_profit_unchanged_after_cost_change_and_atomic_rollback_on_error() 
             record_sale(
                 c,
                 RecordSaleInput {
+                    is_credit: None,
+                    customer_name: None,
+                    due_date: None,
                     business_id: biz.business.id,
                     items: vec![NewSaleItemInput {
                         product_id: p1.id,
@@ -290,6 +296,9 @@ fn historical_profit_unchanged_after_cost_change_and_atomic_rollback_on_error() 
         record_sale(
             c,
             RecordSaleInput {
+                is_credit: None,
+                customer_name: None,
+                due_date: None,
                 business_id: biz.business.id,
                 items: vec![
                     NewSaleItemInput {

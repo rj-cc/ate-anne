@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ErrorBanner, KV, ModalSheet, Note, SectionLabel, formatCentavos, useSubmitLock } from "../../components/Ui";
 import { extractErrorMessage, type Account } from "../../ipc/business";
+import { formatQty } from "../../utils/units";
 import { checkVoidBalanceImpact, getStockInDetail, voidStockIn, type StockInDetail, type VoidBalanceWarning } from "../../ipc/finance";
+import { useI18n } from "../../i18n";
 
 export function StockInDetailScreen({
   businessId,
@@ -18,6 +20,7 @@ export function StockInDetailScreen({
   onOpenStockIn?: (id: number) => void;
   onStartCorrectStockIn?: (detail: StockInDetail) => void;
 }) {
+  const { t } = useI18n();
   const [detail, setDetail] = useState<StockInDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const { busy, runLocked } = useSubmitLock();
@@ -70,35 +73,36 @@ export function StockInDetailScreen({
     });
   };
 
-  if (loading) return <div className="screen-pad muted">Loading stock buy...</div>;
-  if (!detail) return <div className="screen-pad"><ErrorBanner message={error || "Not found."} /></div>;
+  if (loading) return <div className="screen-pad muted">{t("Loading stock buy...")}</div>;
+  if (!detail) return <div className="screen-pad"><ErrorBanner message={error || t("Not found.")} /></div>;
 
   return (
     <div className="screen-pad">
       <ErrorBanner message={error} />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-        <div style={{ fontSize: 22, fontWeight: 700 }}>Stock buy #{detail.id}</div>
-        <span className="status-badge">{detail.status === "voided" ? "VOIDED" : "Posted"}</span>
+        <div style={{ fontSize: 22, fontWeight: 700 }}>{t("Stock buy #")}{detail.id}</div>
+        <span className="status-badge">{detail.status === "voided" ? t("VOIDED") : t("Posted")}</span>
       </div>
       <div className="muted">
-        {detail.localDate} · {detail.isOpening ? detail.accountName : "Paid from " + detail.accountName}
+        {detail.localDate} · {detail.isOpening ? detail.accountName : t("Paid from") + " " + detail.accountName}
         {detail.supplierNote ? " · " + detail.supplierNote : ""}
       </div>
 
       {detail.status === "voided" ? (
-        <Note>Voided{detail.voidReason ? ": " + detail.voidReason : ""}.</Note>
+        <Note>{t("Voided")}{detail.voidReason ? ": " + detail.voidReason : ""}.</Note>
       ) : null}
 
-      <SectionLabel>Product lines ({detail.lines.length})</SectionLabel>
+      <SectionLabel>{t("Product lines (")}{detail.lines.length})</SectionLabel>
       <div className="card">
         {detail.lines.map((l) => (
           <div key={l.id} className="row-btn static">
             <div>
-              <div style={{ fontWeight: 600 }}>{l.productName} × {l.qty}</div>
+              <div style={{ fontWeight: 600 }}>{l.productName} · {formatQty(l.qty, l.sellMode ?? "piece")}</div>
               <div className="muted">
-                Cost {formatCentavos(l.lineAmountCentavos, currency)}
+                
+                {t("Cost")} {formatCentavos(l.lineAmountCentavos, currency)}
                 {l.shippingShareCentavos > 0
-                  ? " + shipping " + formatCentavos(l.shippingShareCentavos, currency)
+                  ? " + " + t("shipping") + " " + formatCentavos(l.shippingShareCentavos, currency)
                   : ""}
               </div>
             </div>
@@ -107,54 +111,57 @@ export function StockInDetailScreen({
         ))}
       </div>
 
-      <SectionLabel>Totals</SectionLabel>
+      <SectionLabel>{t("Totals")}</SectionLabel>
       <div className="card">
-        <KV k="Items subtotal" v={formatCentavos(detail.linesTotalCentavos, currency)} />
-        <KV k="Shipping fee" v={formatCentavos(detail.shippingCentavos, currency)} />
-        <KV k="Total paid" v={formatCentavos(detail.totalCentavos, currency)} strong />
+        <KV k={t("Items subtotal")} v={formatCentavos(detail.linesTotalCentavos, currency)} />
+        <KV k={t("Shipping fee")} v={formatCentavos(detail.shippingCentavos, currency)} />
+        <KV k={t("Total paid")} v={formatCentavos(detail.totalCentavos, currency)} strong />
       </div>
 
       {detail.status !== "voided" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
           <button type="button" className="big-btn" onClick={() => onStartCorrectStockIn?.(detail)}>
-            Correct stock buy
+            
+            {t("Correct stock buy")}
           </button>
           <button type="button" className="big-btn danger" onClick={() => void openVoid()}>
-            Void stock buy
+            
+            {t("Void stock buy")}
           </button>
         </div>
       ) : null}
 
       {showVoid ? (
         <ModalSheet
-          title="Void stock buy?"
-          subtitle="Reverses the added stock and returns the total to the paying account."
+          title={t("Void stock buy?")}
+          subtitle={t("Reverses the added stock and returns the total to the paying account.")}
           onClose={() => setShowVoid(false)}
         >
           <form onSubmit={(e) => void handleVoid(e)}>
             {voidWarnings.length > 0 ? (
               <div className="warn-banner" style={{ marginBottom: 10 }}>
-                <strong>Heads up:</strong> Voiding this stock buy will make{" "}
+                <strong>{t("Heads up:")}</strong>  {t("Voiding this stock buy will make")}{" "}
                 {voidWarnings
-                  .map((w) => `${w.accountName} negative (${formatCentavos(w.afterBalanceCentavos, currency)})`)
+                  .map((w) => t("{0} negative ({1})", { "0": w.accountName, "1": formatCentavos(w.afterBalanceCentavos, currency) }))
                   .join(", ")}.
               </div>
             ) : null}
             <label className="field-label">
-              Reason (required)
+              
+              {t("Reason (required)")}
               <input
                 className="field-input"
                 type="text"
                 value={reason}
-                placeholder="e.g. Entered wrong amount"
+                placeholder={t("e.g. Entered wrong amount")}
                 autoFocus
                 onChange={(e) => setReason(e.target.value)}
               />
             </label>
             <ErrorBanner message={voidErr} />
             <div className="row-actions">
-              <button type="button" className="big-btn" onClick={() => setShowVoid(false)} disabled={busy}>Cancel</button>
-              <button type="submit" className="big-btn danger" disabled={busy}>{busy ? "Voiding..." : "Confirm void"}</button>
+              <button type="button" className="big-btn" onClick={() => setShowVoid(false)} disabled={busy}>{t("Cancel")}</button>
+              <button type="submit" className="big-btn danger" disabled={busy}>{busy ? t("Voiding...") : t("Confirm void")}</button>
             </div>
           </form>
         </ModalSheet>

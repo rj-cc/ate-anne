@@ -1,3 +1,4 @@
+use crate::domain::money::Centavos;
 use crate::error::{AppError, AppResult};
 
 /// Compute the cost (in centavos) removed from inventory when remove_qty units leave stock,
@@ -97,6 +98,85 @@ pub fn allocate_pro_rata(weights: &[i64], total: i64) -> AppResult<Vec<i64>> {
     }
 
     Ok(shares)
+}
+
+/// Average cost per display unit in centavos:
+/// - for 'piece': centavos per piece
+/// - for 'kilo': centavos per kilogram (stock_qty is stored in integer grams)
+pub fn average_cost_per_unit_centavos(
+    stock_qty: i64,
+    stock_value_centavos: Centavos,
+    sell_mode: &str,
+) -> Option<Centavos> {
+    if stock_qty <= 0 {
+        return None;
+    }
+    let scaled = if sell_mode == "kilo" {
+        (stock_value_centavos as i128) * 1000
+    } else {
+        stock_value_centavos as i128
+    };
+    let avg = (scaled + (stock_qty as i128) / 2) / (stock_qty as i128);
+    Some(avg as i64)
+}
+
+/// Exact integer-rounded line total in centavos for a kilo item sold by weight.
+/// qty_grams is integer grams; price_per_kg_centavos is centavos per 1000g.
+pub fn compute_kilo_line_total(qty_grams: i64, price_per_kg_centavos: Centavos) -> Centavos {
+    let num = (qty_grams as i128) * (price_per_kg_centavos as i128) + 500;
+    (num / 1000) as i64
+}
+
+/// Exact integer-rounded grams for a kilo item sold by peso amount.
+/// Example: ₱100 (10000 centavos) at ₱56/kg (5600 centavos) -> 1786 grams (1.786 kg).
+pub fn grams_for_peso_amount(
+    amount_centavos: Centavos,
+    price_per_kg_centavos: Centavos,
+) -> AppResult<i64> {
+    if amount_centavos <= 0 {
+        return Err(AppError::Validation(
+            "Amount must be greater than zero.".into(),
+        ));
+    }
+    if price_per_kg_centavos <= 0 {
+        return Err(AppError::Validation(
+            "Price per kilo must be greater than zero.".into(),
+        ));
+    }
+    let num = (amount_centavos as i128) * 1000 + (price_per_kg_centavos as i128) / 2;
+    let grams = (num / (price_per_kg_centavos as i128)) as i64;
+    if grams <= 0 {
+        return Err(AppError::Validation(
+            "Amount is too small to equal at least 1 gram.".into(),
+        ));
+    }
+    Ok(grams)
+}
+
+/// Format an integer quantity for reports/CSV/text: pieces as integer, kilo grams as decimal kg (e.g. 1.786 kg).
+pub fn format_qty_for_mode(qty: i64, sell_mode: &str) -> String {
+    if sell_mode == "kilo" {
+        let sign = if qty < 0 { "-" } else { "" };
+        let abs = qty.unsigned_abs();
+        let whole = abs / 1000;
+        let frac = abs % 1000;
+        format!("{sign}{whole}.{frac:03} kg")
+    } else {
+        format!("{qty}")
+    }
+}
+
+/// Format numeric quantity for CSV cells (integer for piece, 3-decimal kg for kilo).
+pub fn format_qty_csv(qty: i64, sell_mode: &str) -> String {
+    if sell_mode == "kilo" {
+        let sign = if qty < 0 { "-" } else { "" };
+        let abs = qty.unsigned_abs();
+        let whole = abs / 1000;
+        let frac = abs % 1000;
+        format!("{sign}{whole}.{frac:03}")
+    } else {
+        format!("{qty}")
+    }
 }
 
 #[cfg(test)]

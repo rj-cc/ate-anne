@@ -231,3 +231,16 @@ pub async fn import_products(
     .await
     .map_err(|e| AppError::Internal(format!("Background task failed: {e}")))?
 }
+
+#[tauri::command]
+pub async fn update_product_price(
+    db: State<'_, Database>,
+    business_id: i64,
+    product_id: i64,
+    default_price_centavos: i64,
+) -> AppResult<Product> {
+    run_db(db, move |conn| {
+        inventory::update_product_price(conn, business_id, product_id, default_price_centavos)
+    })
+    .await
+}

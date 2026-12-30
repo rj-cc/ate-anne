@@ -33,6 +33,7 @@ fn create_business_seeds_four_default_accounts_and_persists_across_reopen() {
                         name: "  Tindahan  ".into(),
                         currency: None,
                         low_stock_default: None,
+                        low_stock_kilo_default: None,
                         receipt_footer: Some("Salamat!".into()),
                     },
                 )
@@ -42,7 +43,8 @@ fn create_business_seeds_four_default_accounts_and_persists_across_reopen() {
         assert_eq!(detail.business.name, "Tindahan");
         assert_eq!(detail.business.status, "active");
         assert_eq!(detail.settings.currency, "PHP");
-        assert_eq!(detail.settings.low_stock_default, 0);
+        assert_eq!(detail.settings.low_stock_default, 5);
+        assert_eq!(detail.settings.low_stock_kilo_default, 1000);
         assert_eq!(detail.settings.receipt_footer, "Salamat!");
 
         let names: Vec<String> = detail.accounts.iter().map(|a| a.name.clone()).collect();
@@ -79,6 +81,7 @@ fn switch_edit_archive_and_restore_business_lifecycle() {
                     name: "Alpha Store".into(),
                     currency: None,
                     low_stock_default: None,
+                    low_stock_kilo_default: None,
                     receipt_footer: None,
                 },
             )
@@ -93,6 +96,7 @@ fn switch_edit_archive_and_restore_business_lifecycle() {
                     name: "Beta Kiosk".into(),
                     currency: Some("PHP".into()),
                     low_stock_default: Some(5),
+                    low_stock_kilo_default: None,
                     receipt_footer: None,
                 },
             )
@@ -117,6 +121,7 @@ fn switch_edit_archive_and_restore_business_lifecycle() {
                     name: "Alpha Main".into(),
                     currency: Some("PHP".into()),
                     low_stock_default: Some(3),
+                    low_stock_kilo_default: None,
                     receipt_footer: Some("Thank you".into()),
                 },
             )
@@ -152,6 +157,7 @@ fn switch_edit_archive_and_restore_business_lifecycle() {
                     name: "Should Fail".into(),
                     currency: None,
                     low_stock_default: None,
+                    low_stock_kilo_default: None,
                     receipt_footer: None,
                 },
             )
@@ -179,6 +185,7 @@ fn business_isolation_is_enforced_by_queries_and_composite_foreign_keys() {
                     name: "Shop A".into(),
                     currency: None,
                     low_stock_default: None,
+                    low_stock_kilo_default: None,
                     receipt_footer: None,
                 },
             )
@@ -193,6 +200,7 @@ fn business_isolation_is_enforced_by_queries_and_composite_foreign_keys() {
                     name: "Shop B".into(),
                     currency: None,
                     low_stock_default: None,
+                    low_stock_kilo_default: None,
                     receipt_footer: None,
                 },
             )
@@ -275,6 +283,7 @@ fn empty_business_name_is_rejected_without_creating_rows() {
                 name: "   ".into(),
                 currency: None,
                 low_stock_default: None,
+                low_stock_kilo_default: None,
                 receipt_footer: None,
             },
         )

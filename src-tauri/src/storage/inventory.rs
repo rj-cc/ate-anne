@@ -1,4 +1,4 @@
-use crate::domain::costing::average_unit_cost_centavos;
+use crate::domain::costing::average_cost_per_unit_centavos;
 use crate::domain::money::Centavos;
 use crate::error::AppResult;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -14,6 +14,7 @@ pub struct Product {
     pub category_id: Option<i64>,
     pub category_name: Option<String>,
     pub unit: Option<String>,
+    pub sell_mode: String,
     pub default_price_centavos: Centavos,
     pub low_stock_threshold: Option<i64>,
     pub stock_qty: i64,
@@ -97,9 +98,10 @@ pub fn insert_stock_movement(conn: &Connection, m: &NewStockMovement<'_>) -> App
 }
 
 fn map_product_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Product> {
-    let stock_qty: i64 = row.get(9)?;
-    let stock_value_centavos: i64 = row.get(10)?;
-    let opening_int: i64 = row.get(11)?;
+    let sell_mode: String = row.get(7)?;
+    let stock_qty: i64 = row.get(10)?;
+    let stock_value_centavos: i64 = row.get(11)?;
+    let opening_int: i64 = row.get(12)?;
     Ok(Product {
         id: row.get(0)?,
         business_id: row.get(1)?,
@@ -108,14 +110,20 @@ fn map_product_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Product> {
         category_id: row.get(4)?,
         category_name: row.get(5)?,
         unit: row.get(6)?,
-        default_price_centavos: row.get(7)?,
-        low_stock_threshold: row.get(8)?,
+        avg_cost_centavos: average_cost_per_unit_centavos(
+            stock_qty,
+            stock_value_centavos,
+            &sell_mode,
+        )
+        .unwrap_or(0),
+        sell_mode,
+        default_price_centavos: row.get(8)?,
+        low_stock_threshold: row.get(9)?,
         stock_qty,
         stock_value_centavos,
-        avg_cost_centavos: average_unit_cost_centavos(stock_qty, stock_value_centavos),
         opening_done: opening_int != 0,
-        notes: row.get(12)?,
-        archived_at: row.get(13)?,
+        notes: row.get(13)?,
+        archived_at: row.get(14)?,
     })
 }
 
@@ -126,7 +134,7 @@ pub fn find_product(
 ) -> AppResult<Option<Product>> {
     conn.query_row(
         "SELECT p.id, p.business_id, p.name, p.sku, p.category_id, c.name,
-                p.unit, p.default_price_centavos, p.low_stock_threshold,
+                p.unit, p.sell_mode, p.default_price_centavos, p.low_stock_threshold,
                 p.stock_qty, p.stock_value_centavos, p.opening_done,
                 p.notes, p.archived_at
          FROM products p
@@ -151,7 +159,7 @@ pub fn list_products(
         "stock_desc" => "p.stock_qty DESC, lower(p.name) ASC",
         "price_desc" => "p.default_price_centavos DESC, lower(p.name) ASC",
         "price_asc" => "p.default_price_centavos ASC, lower(p.name) ASC",
-        "frequent" => "(SELECT COALESCE(SUM(si.qty), 0) FROM sale_items si JOIN sales s ON s.business_id = si.business_id AND s.id = si.sale_id WHERE si.business_id = p.business_id AND si.product_id = p.id AND s.status = 'posted') DESC, lower(p.name) ASC",
+        "frequent" => "(SELECT COUNT(si.id) FROM sale_items si JOIN sales s ON s.business_id = si.business_id AND s.id = si.sale_id WHERE si.business_id = p.business_id AND si.product_id = p.id AND s.status = 'posted') DESC, lower(p.name) ASC",
         _ => "lower(p.name) ASC, p.id ASC",
     };
 
@@ -169,7 +177,7 @@ pub fn list_products(
     let sql = if search_pattern.is_some() {
         format!(
             "SELECT p.id, p.business_id, p.name, p.sku, p.category_id, c.name,
-                    p.unit, p.default_price_centavos, p.low_stock_threshold,
+                    p.unit, p.sell_mode, p.default_price_centavos, p.low_stock_threshold,
                     p.stock_qty, p.stock_value_centavos, p.opening_done,
                     p.notes, p.archived_at
              FROM products p
@@ -181,7 +189,7 @@ pub fn list_products(
     } else {
         format!(
             "SELECT p.id, p.business_id, p.name, p.sku, p.category_id, c.name,
-                    p.unit, p.default_price_centavos, p.low_stock_threshold,
+                    p.unit, p.sell_mode, p.default_price_centavos, p.low_stock_threshold,
                     p.stock_qty, p.stock_value_centavos, p.opening_done,
                     p.notes, p.archived_at
              FROM products p

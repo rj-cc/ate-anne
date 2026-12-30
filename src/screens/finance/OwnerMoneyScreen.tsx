@@ -15,6 +15,7 @@ import {
   type VoidBalanceWarning,
 } from "../../ipc/finance";
 import { centavosToInput, parseMoneyToCentavos } from "../../ipc/inventory";
+import { useI18n } from "../../i18n";
 
 export function OwnerMoneyScreen({
   businessId,
@@ -27,6 +28,7 @@ export function OwnerMoneyScreen({
   accounts: Account[];
   onMutated: () => void;
 }) {
+  const { t } = useI18n();
   const [data, setData] = useState<OwnerMoneyOverview | null>(null);
   const { busy, runLocked } = useSubmitLock();
   const [error, setError] = useState("");
@@ -74,7 +76,7 @@ export function OwnerMoneyScreen({
     setModalErr("");
     const amt = parseMoneyToCentavos(amount);
     if (amt === null || amt <= 0) {
-      setModalErr("Enter an amount greater than zero.");
+      setModalErr(t("Enter an amount greater than zero."));
       return;
     }
     await runLocked(async () => {
@@ -142,7 +144,7 @@ export function OwnerMoneyScreen({
     if (!editEntry) return;
     setEErr("");
     const amt = parseMoneyToCentavos(eAmt);
-    if (amt === null || amt <= 0) { setEErr("Enter an amount greater than zero."); return; }
+    if (amt === null || amt <= 0) { setEErr(t("Enter an amount greater than zero.")); return; }
     await runLocked(async () => {
       try {
         const res = await correctOwnerEntry({
@@ -190,7 +192,8 @@ export function OwnerMoneyScreen({
             setDirection("withdrawal");
           }}
         >
-          − Withdrawal
+          
+          {t("− Withdrawal")}
         </button>
         <button
           type="button"
@@ -203,35 +206,36 @@ export function OwnerMoneyScreen({
             setDirection("contribution");
           }}
         >
-          + Contribution
+          
+          {t("+ Contribution")}
         </button>
       </div>
 
       <Note>
-        Owner withdrawals and capital contributions move money in or out of accounts without changing
-        business profit.
+        
+        {t("Owner withdrawals and capital contributions move money in or out of accounts without changing business profit.")}
       </Note>
       <ErrorBanner message={error} />
 
       {data ? (
         <>
-          <SectionLabel>Totals (posted)</SectionLabel>
+          <SectionLabel>{t("Totals (posted)")}</SectionLabel>
           <div className="card">
-            <KV k="Total withdrawals" v={formatCentavos(data.totalWithdrawalsCentavos, currency)} />
-            <KV k="Total contributions" v={formatCentavos(data.totalContributionsCentavos, currency)} />
+            <KV k={t("Total withdrawals")} v={formatCentavos(data.totalWithdrawalsCentavos, currency)} />
+            <KV k={t("Total contributions")} v={formatCentavos(data.totalContributionsCentavos, currency)} />
           </div>
 
-          <SectionLabel>Entries ({data.entries.length})</SectionLabel>
+          <SectionLabel>{t("Entries (")}{data.entries.length})</SectionLabel>
           {data.entries.length === 0 ? (
-            <Note>No owner withdrawals or contributions recorded yet.</Note>
+            <Note>{t("No owner withdrawals or contributions recorded yet.")}</Note>
           ) : (
             <div className="card">
               {data.entries.map((en) => (
                 <div key={en.id} className="row-btn static">
                   <div>
                     <div style={{ fontWeight: 600 }}>
-                      {en.direction === "withdrawal" ? "Owner withdrawal" : "Owner contribution"}
-                      {en.status === "voided" ? " · VOIDED" : ""}
+                      {en.direction === "withdrawal" ? t("Owner withdrawal") : t("Owner contribution")}
+                      {en.status === "voided" ? t(" · VOIDED") : ""}
                     </div>
                     <div className="muted">
                       {en.localDate} · {en.accountName}
@@ -247,10 +251,12 @@ export function OwnerMoneyScreen({
                     {en.status === "posted" ? (
                       <>
                         <button type="button" className="chip" disabled={busy} onClick={() => openCorrect(en)}>
-                          Correct
+                          
+                          {t("Correct")}
                         </button>
                         <button type="button" className="chip" disabled={busy} onClick={() => void openVoid(en.id)}>
-                          Void
+                          
+                          {t("Void")}
                         </button>
                       </>
                     ) : null}
@@ -264,16 +270,18 @@ export function OwnerMoneyScreen({
 
       {direction ? (
         <ModalSheet
-          title={direction === "withdrawal" ? "Record owner withdrawal" : "Add owner capital"}
+          title={direction === "withdrawal" ? t("Record owner withdrawal") : t("Add owner capital")}
           onClose={() => setDirection(null)}
         >
           <form onSubmit={(e) => void handleSave(e)}>
             <label className="field-label">
-              Amount ({currency})
+              
+              {t("Amount (")}{currency})
               <input className="field-input" type="number" min={0} step="0.01" inputMode="decimal" value={amount} autoFocus onChange={(e) => setAmount(e.target.value)} />
             </label>
             <label className="field-label">
-              Account
+              
+              {t("Account")}
               <select className="field-input" value={accountId} onChange={(e) => setAccountId(Number(e.target.value))}>
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -283,66 +291,68 @@ export function OwnerMoneyScreen({
               </select>
             </label>
             <label className="field-label">
-              Tag (optional)
-              <input className="field-input" value={tag} placeholder="e.g. household, capital" onChange={(e) => setTag(e.target.value)} />
+              
+              {t("Tag (optional)")}
+              <input className="field-input" value={tag} placeholder={t("e.g. household, capital")} onChange={(e) => setTag(e.target.value)} />
             </label>
             <label className="field-label">
-              Note (optional)
+              
+              {t("Note (optional)")}
               <input className="field-input" value={note} onChange={(e) => setNote(e.target.value)} />
             </label>
             <ErrorBanner message={modalErr} />
             <div className="row-actions">
-              <button type="button" className="big-btn" onClick={() => setDirection(null)} disabled={busy}>Cancel</button>
-              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? "Saving..." : "Save"}</button>
+              <button type="button" className="big-btn" onClick={() => setDirection(null)} disabled={busy}>{t("Cancel")}</button>
+              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? t("Saving...") : t("Save")}</button>
             </div>
           </form>
         </ModalSheet>
       ) : null}
 
       {editEntry ? (
-        <ModalSheet title="Correct owner entry" subtitle="Preview balance changes before saving." onClose={() => setEditEntry(null)}>
+        <ModalSheet title={t("Correct owner entry")} subtitle={t("Preview balance changes before saving.")} onClose={() => setEditEntry(null)}>
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
             <ErrorBanner message={eErr} />
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" className={eDir === "withdrawal" ? "chip active" : "chip"} onClick={() => { setEDir("withdrawal"); setEPreview(null); }}>Withdrawal</button>
-              <button type="button" className={eDir === "contribution" ? "chip active" : "chip"} onClick={() => { setEDir("contribution"); setEPreview(null); }}>Contribution</button>
+              <button type="button" className={eDir === "withdrawal" ? "chip active" : "chip"} onClick={() => { setEDir("withdrawal"); setEPreview(null); }}>{t("Withdrawal")}</button>
+              <button type="button" className={eDir === "contribution" ? "chip active" : "chip"} onClick={() => { setEDir("contribution"); setEPreview(null); }}>{t("Contribution")}</button>
             </div>
             <label className="field-label">
-              <span>Amount ({currency})</span>
+              <span>{t("Amount (")}{currency})</span>
               <input className="field-input" inputMode="decimal" value={eAmt} onChange={(e) => { setEAmt(e.target.value); setEPreview(null); }} />
             </label>
             <label className="field-label">
-              <span>Account</span>
+              <span>{t("Account")}</span>
               <select className="field-input" value={eAcct} onChange={(e) => { setEAcct(Number(e.target.value)); setEPreview(null); }}>
                 {!accounts.some((a) => a.id === eAcct) ? (
-                  <option value={eAcct}>{editEntry.accountName} (archived)</option>
+                  <option value={eAcct}>{editEntry.accountName}  {t("(archived)")}</option>
                 ) : null}
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </label>
             <label className="field-label">
-              <span>Date</span>
+              <span>{t("Date")}</span>
               <input type="date" className="field-input" value={eDate} onChange={(e) => { setEDate(e.target.value); setEPreview(null); }} />
             </label>
             <label className="field-label">
-              <span>Tag</span>
+              <span>{t("Tag")}</span>
               <input className="field-input" value={eTag} onChange={(e) => { setETag(e.target.value); setEPreview(null); }} />
             </label>
             <label className="field-label">
-              <span>Note</span>
+              <span>{t("Note")}</span>
               <input className="field-input" value={eNote} onChange={(e) => { setENote(e.target.value); setEPreview(null); }} />
             </label>
             <label className="field-label">
-              <span>Reason (optional)</span>
+              <span>{t("Reason (optional)")}</span>
               <input className="field-input" value={eReason} onChange={(e) => setEReason(e.target.value)} />
             </label>
             {ePreview ? <CorrectionPreviewBox preview={ePreview} currency={currency} /> : null}
             <div className="row-actions">
-              <button type="button" className="big-btn" disabled={busy} onClick={() => setEditEntry(null)}>Cancel</button>
+              <button type="button" className="big-btn" disabled={busy} onClick={() => setEditEntry(null)}>{t("Cancel")}</button>
               {!ePreview ? (
-                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrect(true)}>{busy ? "Checking..." : "Preview changes"}</button>
+                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrect(true)}>{busy ? t("Checking...") : t("Preview changes")}</button>
               ) : (
-                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrect(false)}>{busy ? "Saving..." : "Save correction"}</button>
+                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrect(false)}>{busy ? t("Saving...") : t("Save correction")}</button>
               )}
             </div>
           </div>
@@ -350,16 +360,16 @@ export function OwnerMoneyScreen({
       ) : null}
 
       {voidId !== null ? (
-        <ModalSheet title="Void this entry?" subtitle="Reverses this owner money movement." onClose={() => setVoidId(null)}>
+        <ModalSheet title={t("Void this entry?")} subtitle={t("Reverses this owner money movement.")} onClose={() => setVoidId(null)}>
           {voidWarns.length > 0 ? (
             <div className="warn-banner" style={{ marginTop: 10 }}>
-              <strong>Heads up:</strong> Voiding will make{" "}
-              {voidWarns.map((w) => `${w.accountName} negative (${formatCentavos(w.afterBalanceCentavos, currency)})`).join(", ")}.
+              <strong>{t("Heads up:")}</strong>  {t("Voiding will make")}{" "}
+              {voidWarns.map((w) => {t("{0} negative ({1})", { "0": w.accountName, "1": formatCentavos(w.afterBalanceCentavos, currency) })}).join(", ")}.
             </div>
           ) : null}
           <div className="row-actions" style={{ marginTop: 14 }}>
-            <button type="button" className="big-btn" disabled={busy} onClick={() => setVoidId(null)}>Cancel</button>
-            <button type="button" className="big-btn danger" disabled={busy} onClick={() => void confirmVoid()}>{busy ? "Voiding..." : "Confirm void"}</button>
+            <button type="button" className="big-btn" disabled={busy} onClick={() => setVoidId(null)}>{t("Cancel")}</button>
+            <button type="button" className="big-btn danger" disabled={busy} onClick={() => void confirmVoid()}>{busy ? t("Voiding...") : t("Confirm void")}</button>
           </div>
         </ModalSheet>
       ) : null}

@@ -24,6 +24,7 @@ fn last_units_cogs_rounding_leaves_exact_zero_value() {
                 name: "Rounding Test".into(),
                 currency: Some("PHP".into()),
                 low_stock_default: Some(0),
+                low_stock_kilo_default: None,
                 receipt_footer: None,
             },
         )?;
@@ -36,6 +37,7 @@ fn last_units_cogs_rounding_leaves_exact_zero_value() {
                 sku: None,
                 category_name: None,
                 unit: Some("pcs".into()),
+                sell_mode: None,
                 default_price_centavos: 500,
                 low_stock_threshold: None,
                 notes: None,
@@ -67,6 +69,8 @@ fn last_units_cogs_rounding_leaves_exact_zero_value() {
                         product_id: prod.id,
                         qty: 1,
                         unit_price_centavos: 500,
+                        line_total_centavos: None,
+                        entered_by_amount: None,
                     }],
                     discount_centavos: None,
                     payments: vec![NewSalePaymentInput {
@@ -132,6 +136,7 @@ fn voids_after_later_activity_and_negative_stock_block_on_stock_in_void() {
                 name: "Void Sequence Shop".into(),
                 currency: Some("PHP".into()),
                 low_stock_default: Some(2),
+                low_stock_kilo_default: None,
                 receipt_footer: None,
             },
         )?;
@@ -156,6 +161,7 @@ fn voids_after_later_activity_and_negative_stock_block_on_stock_in_void() {
                 sku: None,
                 category_name: None,
                 unit: Some("pcs".into()),
+                sell_mode: None,
                 default_price_centavos: 25_000,
                 low_stock_threshold: None,
                 notes: None,
@@ -193,6 +199,8 @@ fn voids_after_later_activity_and_negative_stock_block_on_stock_in_void() {
                     product_id: prod.id,
                     qty: 6,
                     unit_price_centavos: 25_000,
+                    line_total_centavos: None,
+                    entered_by_amount: None,
                 }],
                 discount_centavos: None,
                 payments: vec![NewSalePaymentInput {
@@ -291,6 +299,7 @@ fn business_isolation_holds_across_all_entities_and_reports() {
                 name: "Alpha Shop".into(),
                 currency: Some("PHP".into()),
                 low_stock_default: Some(0),
+                low_stock_kilo_default: None,
                 receipt_footer: None,
             },
         )?;
@@ -300,6 +309,7 @@ fn business_isolation_holds_across_all_entities_and_reports() {
                 name: "Beta Shop".into(),
                 currency: Some("PHP".into()),
                 low_stock_default: Some(0),
+                low_stock_kilo_default: None,
                 receipt_footer: None,
             },
         )?;
@@ -312,6 +322,7 @@ fn business_isolation_holds_across_all_entities_and_reports() {
                 sku: None,
                 category_name: None,
                 unit: None,
+                sell_mode: None,
                 default_price_centavos: 10_000,
                 low_stock_threshold: None,
                 notes: None,
@@ -342,6 +353,8 @@ fn business_isolation_holds_across_all_entities_and_reports() {
                     product_id: p1.id,
                     qty: 1,
                     unit_price_centavos: 10_000,
+                    line_total_centavos: None,
+                    entered_by_amount: None,
                 }],
                 discount_centavos: None,
                 payments: vec![NewSalePaymentInput {
@@ -381,6 +394,8 @@ fn business_isolation_holds_across_all_entities_and_reports() {
                     product_id: p1.id,
                     qty: 2,
                     unit_price_centavos: 10_000,
+                    line_total_centavos: None,
+                    entered_by_amount: None,
                 }],
                 discount_centavos: None,
                 payments: vec![NewSalePaymentInput {
@@ -413,6 +428,7 @@ fn standalone_backup_content_checksum_detects_tampering_and_swap_rolls_back_on_e
                 name: "Original Store".into(),
                 currency: Some("PHP".into()),
                 low_stock_default: Some(0),
+                low_stock_kilo_default: None,
                 receipt_footer: None,
             },
         )?;

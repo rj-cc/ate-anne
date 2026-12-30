@@ -12,6 +12,7 @@ export interface BusinessSettings {
   businessId: number;
   currency: string;
   lowStockDefault: number;
+  lowStockKiloDefault: number;
   receiptFooter: string;
 }
 
@@ -42,6 +43,7 @@ export interface CreateBusinessInput {
   name: string;
   currency?: string;
   lowStockDefault?: number;
+  lowStockKiloDefault?: number;
   receiptFooter?: string;
 }
 
@@ -50,6 +52,7 @@ export interface UpdateBusinessInput {
   name: string;
   currency?: string;
   lowStockDefault?: number;
+  lowStockKiloDefault?: number;
   receiptFooter?: string;
 }
 
@@ -94,4 +97,12 @@ export function switchBusiness(businessId: number): Promise<BusinessDetail> {
 
 export function setAppTheme(theme: "system" | "light" | "dark"): Promise<string> {
   return invokeCommand<string>("set_app_theme", { theme });
+}
+
+export function getAppLanguage(): Promise<string> {
+  return invokeCommand<string>("get_app_language");
+}
+
+export function setAppLanguage(language: "en" | "fil"): Promise<string> {
+  return invokeCommand<string>("set_app_language", { language });
 }

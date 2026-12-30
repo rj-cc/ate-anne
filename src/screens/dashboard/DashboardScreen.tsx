@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBanner, KV, SectionLabel, formatCentavos } from "../../components/Ui";
 import { extractErrorMessage, type BusinessDetail } from "../../ipc/business";
@@ -24,6 +25,7 @@ export function DashboardScreen({
   onOpenReports,
   onOpenBackup,
 }: DashboardScreenProps) {
+  const { t } = useI18n();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -62,9 +64,8 @@ export function DashboardScreen({
           style={{ textAlign: "left", cursor: "pointer", width: "100%" }}
           onClick={onOpenCashBank}
         >
-          <strong>Negative balance:</strong>{" "}
-          {negativeAccounts.map((a) => `${a.name} (${formatCentavos(a.balanceCentavos, currency)})`).join(", ")}.
-          Tap to review or add capital in Cash and Bank.
+          <strong>{t("Negative balance:")}</strong>{" "}
+          {negativeAccounts.map((a) => `${a.name} (${formatCentavos(a.balanceCentavos, currency)})`).join(", ")}{t(". Tap to review or add capital in Cash and Bank.")}
         </button>
       ) : null}
 
@@ -80,12 +81,12 @@ export function DashboardScreen({
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
           <div>
-            <div style={{ fontSize: 12, opacity: 0.78 }}>Today&apos;s sales</div>
+            <div style={{ fontSize: 12, opacity: 0.78 }}>{t("Today's sales")}</div>
             <div style={{ fontSize: 30, fontWeight: 800, marginTop: 2, fontVariantNumeric: "tabular-nums" }}>
               {formatCentavos(summary?.todaySalesCentavos ?? 0, currency)}
             </div>
             <div style={{ fontSize: 12, opacity: 0.75, marginTop: 2 }}>
-              {summary?.todaySalesCount ?? 0} sale{(summary?.todaySalesCount ?? 0) === 1 ? "" : "s"} today
+              {t((summary?.todaySalesCount ?? 0) === 1 ? "{0} sale today" : "{0} sales today", { "0": summary?.todaySalesCount ?? 0 })}
             </div>
           </div>
           <button
@@ -102,7 +103,7 @@ export function DashboardScreen({
               cursor: "pointer",
             }}
           >
-            + New sale
+            {t("New sale")}
           </button>
         </div>
 
@@ -127,7 +128,7 @@ export function DashboardScreen({
               cursor: "pointer",
             }}
           >
-            <div style={{ fontSize: 11, opacity: 0.72 }}>This month&apos;s sales</div>
+            <div style={{ fontSize: 11, opacity: 0.72 }}>{t("This month's sales")}</div>
             <div style={{ fontSize: 16, fontWeight: 700, marginTop: 2, fontVariantNumeric: "tabular-nums" }}>
               {formatCentavos(summary?.monthSalesCentavos ?? 0, currency)}
             </div>
@@ -144,7 +145,7 @@ export function DashboardScreen({
               cursor: "pointer",
             }}
           >
-            <div style={{ fontSize: 11, opacity: 0.72 }}>This month&apos;s tubo</div>
+            <div style={{ fontSize: 11, opacity: 0.72 }}>{t("This month's tubo")}</div>
             <div
               style={{
                 fontSize: 16,
@@ -161,8 +162,8 @@ export function DashboardScreen({
       </div>
 
       <div className="card" style={{ padding: "4px 14px" }}>
-        <KV k="Money received today" v={formatCentavos(summary?.todayReceivedCentavos ?? 0, currency)} />
-        <KV k="Money received this month" v={formatCentavos(summary?.monthReceivedCentavos ?? 0, currency)} />
+        <KV k={t("Money received today")} v={formatCentavos(summary?.todayReceivedCentavos ?? 0, currency)} />
+        <KV k={t("Money received this month")} v={formatCentavos(summary?.monthReceivedCentavos ?? 0, currency)} />
         <button
           type="button"
           className="row-btn"
@@ -171,9 +172,10 @@ export function DashboardScreen({
           disabled={!onOpenPending}
         >
           <span>
-            Still owed by customers (utang)
+            
+            {t("Still owed by customers (utang)")}
             <div className="muted">
-              {summary?.pendingPaymentsCount ?? 0} unpaid sale{(summary?.pendingPaymentsCount ?? 0) === 1 ? "" : "s"} · tap to view
+              {t((summary?.pendingPaymentsCount ?? 0) === 1 ? "{0} unpaid sale · tap to view" : "{0} unpaid sales · tap to view", { "0": summary?.pendingPaymentsCount ?? 0 })}
             </div>
           </span>
           <strong style={{ whiteSpace: "nowrap" }}>{formatCentavos(summary?.pendingPaymentsCentavos ?? 0, currency)}</strong>
@@ -193,11 +195,11 @@ export function DashboardScreen({
           }}
         >
           <div>
-            <div style={{ fontWeight: 700, fontSize: 13 }}>Backup reminder</div>
+            <div style={{ fontWeight: 700, fontSize: 13 }}>{t("Backup reminder")}</div>
             <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
               {summary.lastBackupAt
-                ? `Last backup: ${summary.lastBackupAt.slice(0, 10)}`
-                : "You have not saved a backup yet."}
+                ? t("Last backup: {0}", { "0": summary.lastBackupAt.slice(0, 10) })
+                : t("You have not saved a backup yet.")}
             </div>
           </div>
           <button
@@ -206,13 +208,14 @@ export function DashboardScreen({
             onClick={onOpenBackup}
             style={{ fontWeight: 700 }}
           >
-            Back up
+            
+            {t("Back up")}
           </button>
         </div>
       ) : null}
 
       <div>
-        <SectionLabel>Balances</SectionLabel>
+        <SectionLabel>{t("Balances")}</SectionLabel>
         <div className="card">
           {balances.map((acc) => (
             <button
@@ -228,12 +231,12 @@ export function DashboardScreen({
               </span>
             </button>
           ))}
-          <KV k="Total" v={formatCentavos(totalBalance, currency)} strong />
+          <KV k={t("Total")} v={formatCentavos(totalBalance, currency)} strong />
         </div>
       </div>
 
       <div>
-        <SectionLabel>Inventory</SectionLabel>
+        <SectionLabel>{t("Inventory")}</SectionLabel>
         <div className="card">
           <button
             type="button"
@@ -242,7 +245,7 @@ export function DashboardScreen({
             style={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 8, textAlign: "left", width: "100%" }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, width: "100%" }}>
-              <span>Inventory value at cost</span>
+              <span>{t("Inventory value at cost")}</span>
               <span style={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
                 {formatCentavos(summary?.inventoryValueCentavos ?? 0, currency)}
               </span>
@@ -251,12 +254,12 @@ export function DashboardScreen({
               <span
                 className={(summary?.outOfStockCount ?? 0) > 0 ? "status-badge danger" : "status-badge"}
               >
-                {summary?.outOfStockCount ?? 0} out of stock
+                {summary?.outOfStockCount ?? 0}  {t("out of stock")}
               </span>
               <span
                 className={(summary?.lowStockCount ?? 0) > 0 ? "status-badge warn" : "status-badge"}
               >
-                {summary?.lowStockCount ?? 0} low stock
+                {summary?.lowStockCount ?? 0}  {t("low stock")}
               </span>
             </div>
           </button>
@@ -264,17 +267,19 @@ export function DashboardScreen({
       </div>
 
       <div>
-        <SectionLabel>Latest sales</SectionLabel>
+        <SectionLabel>{t("Latest sales")}</SectionLabel>
         <div className="card">
           {loading ? (
             <div style={{ padding: 14 }} className="muted">
-              Loading dashboard...
+              
+              {t("Loading dashboard...")}
             </div>
           ) : !summary || summary.recentSales.length === 0 ? (
             <div style={{ padding: 18, textAlign: "center" }}>
-              <div style={{ fontWeight: 600, fontSize: 14 }}>No sales yet</div>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>{t("No sales yet")}</div>
               <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                Record your first sale to see totals and tubo here.
+                
+                {t("Record your first sale to see totals and tubo here.")}
               </div>
             </div>
           ) : (
@@ -288,11 +293,12 @@ export function DashboardScreen({
               >
                 <div style={{ textAlign: "left" }}>
                   <div style={{ fontWeight: 600, fontSize: 14 }}>
-                    Sale #{s.receiptNo}
+                    
+                    {t("Sale #")}{s.receiptNo}
                     {s.itemsPreview ? ` · ${s.itemsPreview}` : ""}
                   </div>
                   <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                    {s.localDate} · {s.itemCount} item{s.itemCount === 1 ? "" : "s"}
+                    {s.localDate} · {t(s.itemCount === 1 ? "{0} item" : "{0} items", { "0": s.itemCount })}
                   </div>
                 </div>
                 <div style={{ textAlign: "right" }}>
@@ -300,7 +306,7 @@ export function DashboardScreen({
                     {formatCentavos(s.totalCentavos, currency)}
                   </div>
                   {s.status === "voided" ? (
-                    <span className="status-badge">Voided</span>
+                    <span className="status-badge">{t("Voided")}</span>
                   ) : null}
                 </div>
               </button>

@@ -8,6 +8,7 @@ export interface Product {
   categoryId: number | null;
   categoryName: string | null;
   unit: string | null;
+  sellMode: "piece" | "kilo";
   defaultPriceCentavos: number;
   lowStockThreshold: number | null;
   stockQty: number;
@@ -50,6 +51,7 @@ export interface InventoryOverview {
   lowStockCount: number;
   outOfStockCount: number;
   defaultLowStock: number;
+  defaultLowStockKilo: number;
 }
 
 export interface ProductDetail {
@@ -156,6 +158,7 @@ export function recordDamagedLost(input: {
   businessId: number;
   productId: number;
   qty: number;
+  actualQty?: number | null;
   reason: string;
 }): Promise<ProductDetail> {
   return invokeCommand<ProductDetail>("record_damaged_lost", { input });
@@ -174,6 +177,7 @@ export interface BatchProductItemInput {
   sku?: string;
   categoryName?: string;
   unit?: string;
+  sellMode?: "piece" | "kilo";
   lowStockThreshold?: number;
   notes?: string;
   qty?: number;
@@ -201,6 +205,7 @@ export interface ImportCandidate {
   sku: string | null;
   categoryName: string | null;
   unit: string | null;
+  sellMode: "piece" | "kilo";
   lowStockThreshold: number | null;
   notes: string | null;
   stockQty: number;
@@ -262,4 +267,12 @@ export function importProducts(input: {
   skipDuplicates: boolean;
 }): Promise<ImportProductsResult> {
   return invokeCommand("import_products", { input });
+}
+
+export function updateProductPrice(
+  businessId: number,
+  productId: number,
+  defaultPriceCentavos: number,
+): Promise<Product> {
+  return invokeCommand<Product>("update_product_price", { businessId, productId, defaultPriceCentavos });
 }

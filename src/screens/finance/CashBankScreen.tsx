@@ -28,6 +28,7 @@ import {
   type VoidBalanceWarning,
 } from "../../ipc/finance";
 import { centavosToInput, parseMoneyToCentavos } from "../../ipc/inventory";
+import { useI18n } from "../../i18n";
 
 type ActiveModal = "transfer" | "adjust" | "addAccount" | "deleteAccount" | "addCapital" | null;
 
@@ -44,6 +45,7 @@ export function CashBankScreen({
   onOpenSaleDetail: (id: number) => void;
   onMutated: () => void;
 }) {
+  const { t } = useI18n();
   const [overview, setOverview] = useState<CashBankOverview | null>(null);
   const [filterAccountId, setFilterAccountId] = useState<number | null>(null);
   const { busy, runLocked } = useSubmitLock();
@@ -96,8 +98,8 @@ export function CashBankScreen({
         const name = overview?.accounts.find((a) => a.id === delAcctId)?.name ?? "Account";
         setDelNotice(
           res.outcome === "removed"
-            ? name + " was deleted."
-            : name + " was removed from your accounts. Its past records keep its name."
+            ? t("{0} was deleted.", { "0": name })
+            : t("{0} was removed from your accounts. Its past records keep its name.", { "0": name })
         );
         setModal(null);
         await load();
@@ -135,11 +137,11 @@ export function CashBankScreen({
     const amt = parseMoneyToCentavos(trAmount);
     const fee = parseMoneyToCentavos(trFee);
     if (amt === null || amt <= 0) {
-      setModalErr("Enter a transfer amount greater than zero.");
+      setModalErr(t("Enter a transfer amount greater than zero."));
       return;
     }
     if (fee === null || fee < 0) {
-      setModalErr("Enter a valid fee (0 or higher).");
+      setModalErr(t("Enter a valid fee (0 or higher)."));
       return;
     }
     await runLocked(async () => {
@@ -168,7 +170,7 @@ export function CashBankScreen({
     setModalErr("");
     const counted = parseMoneyToCentavos(adjCounted);
     if (counted === null) {
-      setModalErr("Enter a valid counted balance.");
+      setModalErr(t("Enter a valid counted balance."));
       return;
     }
     await runLocked(async () => {
@@ -193,7 +195,7 @@ export function CashBankScreen({
     setModalErr("");
     const opening = parseMoneyToCentavos(acctOpening);
     if (opening === null) {
-      setModalErr("Enter a valid opening balance.");
+      setModalErr(t("Enter a valid opening balance."));
       return;
     }
     await runLocked(async () => {
@@ -214,7 +216,7 @@ export function CashBankScreen({
   };
 
 
-  if (!overview) return <div className="screen-pad muted">Loading accounts...</div>;
+  if (!overview) return <div className="screen-pad muted">{t("Loading accounts...")}</div>;
 
   const total = overview.accounts.reduce((s, a) => s + a.balanceCentavos, 0);
 
@@ -222,7 +224,7 @@ export function CashBankScreen({
     e.preventDefault();
     setModalErr("");
     const amt = parseMoneyToCentavos(capAmt);
-    if (amt === null || amt <= 0) { setModalErr("Enter an amount greater than zero."); return; }
+    if (amt === null || amt <= 0) { setModalErr(t("Enter an amount greater than zero.")); return; }
     await runLocked(async () => {
       try {
         await recordOwnerEntry({
@@ -260,11 +262,11 @@ export function CashBankScreen({
     if (!editTr) return;
     setEtErr("");
     const amt = parseMoneyToCentavos(etAmt);
-    if (amt === null || amt <= 0) { setEtErr("Enter a transfer amount greater than zero."); return; }
+    if (amt === null || amt <= 0) { setEtErr(t("Enter a transfer amount greater than zero.")); return; }
     let fee = 0;
     if (etFee.trim() !== "") {
       const parsedFee = parseMoneyToCentavos(etFee);
-      if (parsedFee === null || parsedFee < 0) { setEtErr("Enter a valid transfer fee (0 or higher)."); return; }
+      if (parsedFee === null || parsedFee < 0) { setEtErr(t("Enter a valid transfer fee (0 or higher).")); return; }
       fee = parsedFee;
     }
     await runLocked(async () => {
@@ -332,9 +334,8 @@ export function CashBankScreen({
     <div className="screen-pad">
       {negativeAccts.length > 0 ? (
         <div className="warn-banner" style={{ marginBottom: 10 }}>
-          <strong>Negative balance:</strong>{" "}
-          {negativeAccts.map((a) => `${a.name} (${formatCentavos(a.balanceCentavos, currency)})`).join(", ")}.
-          Add capital or adjust balance to bring your books up to date.
+          <strong>{t("Negative balance:")}</strong>{" "}
+          {negativeAccts.map((a) => `${a.name} (${formatCentavos(a.balanceCentavos, currency)})`).join(", ")}{t(". Add capital or adjust balance to bring your books up to date.")}
         </div>
       ) : null}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
@@ -349,13 +350,14 @@ export function CashBankScreen({
             setModal("addCapital");
           }}
         >
-          + Add capital
+          
+          {t("+ Add capital")}
         </button>
       </div>
       <ErrorBanner message={error} />
       {delNotice ? <Note>{delNotice}</Note> : null}
 
-      <SectionLabel>Balances</SectionLabel>
+      <SectionLabel>{t("Balances")}</SectionLabel>
       <div className="card">
         {overview.accounts.map((a) => (
           <KV
@@ -364,7 +366,7 @@ export function CashBankScreen({
             v={formatCentavos(a.balanceCentavos, currency)}
           />
         ))}
-        <KV k="Total" v={formatCentavos(total, currency)} strong />
+        <KV k={t("Total")} v={formatCentavos(total, currency)} strong />
       </div>
 
       <div className="stack" style={{ marginTop: 12 }}>
@@ -379,7 +381,8 @@ export function CashBankScreen({
             setModal("transfer");
           }}
         >
-          Transfer between accounts
+          
+          {t("Transfer between accounts")}
         </button>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <button
@@ -392,7 +395,8 @@ export function CashBankScreen({
               setModal("adjust");
             }}
           >
-            Adjust balance
+            
+            {t("Adjust balance")}
           </button>
           <button
             type="button"
@@ -404,7 +408,8 @@ export function CashBankScreen({
               setModal("addAccount");
             }}
           >
-            + Add account
+            
+            {t("+ Add account")}
           </button>
         </div>
       </div>
@@ -418,45 +423,48 @@ export function CashBankScreen({
             setModal("deleteAccount");
           }}
         >
-          Delete an account
+          
+          {t("Delete an account")}
         </button>
 
-      {overview.transfers.filter((t) => t.status === "posted").length > 0 ? (
+      {overview.transfers.filter((tr) => tr.status === "posted").length > 0 ? (
         <>
-          <SectionLabel>Recent transfers</SectionLabel>
+          <SectionLabel>{t("Recent transfers")}</SectionLabel>
           <div className="card">
             {overview.transfers
-              .filter((t) => t.status === "posted")
+              .filter((tr) => tr.status === "posted")
               .slice(0, 10)
-              .map((t) => (
-                <div key={t.id} className="row-btn static">
+              .map((tr) => (
+                <div key={tr.id} className="row-btn static">
                   <div>
                     <div style={{ fontWeight: 600 }}>
-                      {t.fromAccountName} → {t.toAccountName}
+                      {tr.fromAccountName} → {tr.toAccountName}
                     </div>
                     <div className="muted">
-                      {t.localDate}
-                      {t.feeCentavos > 0 ? " · Fee " + formatCentavos(t.feeCentavos, currency) : ""}
-                      {t.note ? " · " + t.note : ""}
+                      {tr.localDate}
+                      {tr.feeCentavos > 0 ? " · " + t("Fee") + " " + formatCentavos(tr.feeCentavos, currency) : ""}
+                      {tr.note ? " · " + tr.note : ""}
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <strong>{formatCentavos(t.amountCentavos, currency)}</strong>
+                    <strong>{formatCentavos(tr.amountCentavos, currency)}</strong>
                     <button
                       type="button"
                       className="chip"
                       disabled={busy}
-                      onClick={() => openCorrectTransfer(t)}
+                      onClick={() => openCorrectTransfer(tr)}
                     >
-                      Correct
+                      
+                      {t("Correct")}
                     </button>
                     <button
                       type="button"
                       className="chip"
                       disabled={busy}
-                      onClick={() => void openVoidTransfer(t.id)}
+                      onClick={() => void openVoidTransfer(tr.id)}
                     >
-                      Void
+                      
+                      {t("Void")}
                     </button>
                   </div>
                 </div>
@@ -465,14 +473,15 @@ export function CashBankScreen({
         </>
       ) : null}
 
-      <SectionLabel>History</SectionLabel>
+      <SectionLabel>{t("History")}</SectionLabel>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
         <button
           type="button"
           className={filterAccountId === null ? "chip active" : "chip"}
           onClick={() => setFilterAccountId(null)}
         >
-          All
+          
+          {t("All")}
         </button>
         {overview.accounts.map((a) => (
           <button
@@ -487,7 +496,7 @@ export function CashBankScreen({
       </div>
 
       {overview.history.length === 0 ? (
-        <Note>No money movements recorded yet.</Note>
+        <Note>{t("No money movements recorded yet.")}</Note>
       ) : (
         <div className="card">
           {overview.history.map((h) => {
@@ -541,39 +550,44 @@ export function CashBankScreen({
 
       {modal === "transfer" ? (
         <ModalSheet
-          title="Transfer between accounts"
-          subtitle="Moving money between Cash, GCash, Maya, and Bank is neither a sale nor an expense. Any fee is logged as a Transfer fees expense."
+          title={t("Transfer between accounts")}
+          subtitle={t("Moving money between Cash, GCash, Maya, and Bank is neither a sale nor an expense. Any fee is logged as a Transfer fees expense.")}
           onClose={() => setModal(null)}
         >
           <form onSubmit={(e) => void handleTransfer(e)}>
             <label className="field-label">
-              From account
+              
+              {t("From account")}
               <select className="field-input" value={fromId} onChange={(e) => setFromId(Number(e.target.value))}>
                 {overview.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </label>
             <label className="field-label">
-              To account
+              
+              {t("To account")}
               <select className="field-input" value={toId} onChange={(e) => setToId(Number(e.target.value))}>
                 {overview.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </label>
             <label className="field-label">
-              Amount
+              
+              {t("Amount")}
               <input className="field-input" type="number" min={0} step="0.01" inputMode="decimal" value={trAmount} placeholder="e.g. 1000" autoFocus onChange={(e) => setTrAmount(e.target.value)} />
             </label>
             <label className="field-label">
-              Transfer fee (optional, deducted from sender)
+              
+              {t("Transfer fee (optional, deducted from sender)")}
               <input className="field-input" type="number" min={0} step="0.01" inputMode="decimal" value={trFee} placeholder="0" onChange={(e) => setTrFee(e.target.value)} />
             </label>
             <label className="field-label">
-              Note (optional)
-              <input className="field-input" type="text" value={trNote} placeholder="e.g. Cash out for change" onChange={(e) => setTrNote(e.target.value)} />
+              
+              {t("Note (optional)")}
+              <input className="field-input" type="text" value={trNote} placeholder={t("e.g. Cash out for change")} onChange={(e) => setTrNote(e.target.value)} />
             </label>
             <ErrorBanner message={modalErr} />
             <div className="row-actions">
-              <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>Cancel</button>
-              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? "Saving..." : "Save transfer"}</button>
+              <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>{t("Cancel")}</button>
+              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? t("Saving...") : t("Save transfer")}</button>
             </div>
           </form>
         </ModalSheet>
@@ -581,29 +595,32 @@ export function CashBankScreen({
 
       {modal === "adjust" ? (
         <ModalSheet
-          title="Adjust account balance"
-          subtitle="Enter the actual counted balance. Recorded as an adjustment, not income or expense."
+          title={t("Adjust account balance")}
+          subtitle={t("Enter the actual counted balance. Recorded as an adjustment, not income or expense.")}
           onClose={() => setModal(null)}
         >
           <form onSubmit={(e) => void handleAdjust(e)}>
             <label className="field-label">
-              Account
+              
+              {t("Account")}
               <select className="field-input" value={adjAcctId} onChange={(e) => setAdjAcctId(Number(e.target.value))}>
                 {overview.accounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({formatCentavos(a.balanceCentavos, currency)})</option>)}
               </select>
             </label>
             <label className="field-label">
-              Actual counted balance
+              
+              {t("Actual counted balance")}
               <input className="field-input" type="number" step="0.01" inputMode="decimal" value={adjCounted} autoFocus onChange={(e) => setAdjCounted(e.target.value)} />
             </label>
             <label className="field-label">
-              Reason (required)
-              <input className="field-input" type="text" value={adjReason} placeholder="e.g. Starting cash count" onChange={(e) => setAdjReason(e.target.value)} />
+              
+              {t("Reason (required)")}
+              <input className="field-input" type="text" value={adjReason} placeholder={t("e.g. Starting cash count")} onChange={(e) => setAdjReason(e.target.value)} />
             </label>
             <ErrorBanner message={modalErr} />
             <div className="row-actions">
-              <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>Cancel</button>
-              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? "Saving..." : "Save adjustment"}</button>
+              <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>{t("Cancel")}</button>
+              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? t("Saving...") : t("Save adjustment")}</button>
             </div>
           </form>
         </ModalSheet>
@@ -611,13 +628,14 @@ export function CashBankScreen({
 
       {modal === "deleteAccount" ? (
         <ModalSheet
-          title="Delete an account"
-          subtitle="An account that was never used is removed. One with history is hidden, and its past records keep its name."
+          title={t("Delete an account")}
+          subtitle={t("An account that was never used is removed. One with history is hidden, and its past records keep its name.")}
           onClose={() => setModal(null)}
         >
           <form onSubmit={(e) => void handleDeleteAccount(e)}>
             <label className="field-label">
-              Account
+              
+              {t("Account")}
               <select className="field-input" value={delAcctId} onChange={(e) => setDelAcctId(Number(e.target.value))}>
                 {overview.accounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -627,15 +645,17 @@ export function CashBankScreen({
               </select>
             </label>
             <Note>
-              The balance must be zero first: transfer or settle it. At least one account always stays.
+              
+              {t("The balance must be zero first: transfer or settle it. At least one account always stays.")}
             </Note>
             <ErrorBanner message={modalErr} />
             <div className="row-actions">
               <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>
-                Cancel
+                
+                {t("Cancel")}
               </button>
               <button type="submit" className="big-btn danger" disabled={busy || !delAcctId}>
-                {busy ? "Deleting..." : "Delete account"}
+                {busy ? t("Deleting...") : t("Delete account")}
               </button>
             </div>
           </form>
@@ -643,37 +663,41 @@ export function CashBankScreen({
       ) : null}
 
       {modal === "addAccount" ? (
-        <ModalSheet title="Add account" subtitle="Add another cash box, e-wallet, or bank account." onClose={() => setModal(null)}>
+        <ModalSheet title={t("Add account")} subtitle={t("Add another cash box, e-wallet, or bank account.")} onClose={() => setModal(null)}>
           <form onSubmit={(e) => void handleAddAccount(e)}>
             <label className="field-label">
-              Account name
-              <input className="field-input" type="text" value={acctName} placeholder="e.g. OwnBank" autoFocus onChange={(e) => setAcctName(e.target.value)} />
+              
+              {t("Account name")}
+              <input className="field-input" type="text" value={acctName} placeholder={t("e.g. OwnBank")} autoFocus onChange={(e) => setAcctName(e.target.value)} />
             </label>
             <label className="field-label">
-              Kind
+              
+              {t("Kind")}
               <select className="field-input" value={acctKind} onChange={(e) => setAcctKind(e.target.value as "cash" | "ewallet" | "bank")}>
-                <option value="cash">Cash</option>
-                <option value="ewallet">E-wallet</option>
-                <option value="bank">Bank</option>
+                <option value="cash">{t("Cash")}</option>
+                <option value="ewallet">{t("E-wallet")}</option>
+                <option value="bank">{t("Bank")}</option>
               </select>
             </label>
             <label className="field-label">
-              Opening balance (optional)
+              
+              {t("Opening balance (optional)")}
               <input className="field-input" type="number" step="0.01" inputMode="decimal" value={acctOpening} placeholder="0" onChange={(e) => setAcctOpening(e.target.value)} />
             </label>
             <ErrorBanner message={modalErr} />
             <div className="row-actions">
-              <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>Cancel</button>
-              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? "Saving..." : "Add account"}</button>
+              <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>{t("Cancel")}</button>
+              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? t("Saving...") : t("Add account")}</button>
             </div>
           </form>
         </ModalSheet>
       ) : null}
       {modal === "addCapital" && overview ? (
-        <ModalSheet title="Add capital" subtitle="Record money added into a business account." onClose={() => setModal(null)}>
+        <ModalSheet title={t("Add capital")} subtitle={t("Record money added into a business account.")} onClose={() => setModal(null)}>
           <form onSubmit={(e) => void handleAddCapital(e)}>
             <label className="field-label">
-              Account
+              
+              {t("Account")}
               <select className="field-input" value={capAcctId} onChange={(e) => setCapAcctId(Number(e.target.value))}>
                 {overview.accounts.map((a) => (
                   <option key={a.id} value={a.id}>{a.name} ({formatCentavos(a.balanceCentavos, currency)})</option>
@@ -681,73 +705,75 @@ export function CashBankScreen({
               </select>
             </label>
             <label className="field-label">
-              Amount ({currency})
+              
+              {t("Amount (")}{currency})
               <input className="field-input" inputMode="decimal" value={capAmt} autoFocus onChange={(e) => setCapAmt(e.target.value)} placeholder="0.00" />
             </label>
             <label className="field-label">
-              Note (optional)
-              <input className="field-input" value={capNote} onChange={(e) => setCapNote(e.target.value)} placeholder="e.g. Starting cash" />
+              
+              {t("Note (optional)")}
+              <input className="field-input" value={capNote} onChange={(e) => setCapNote(e.target.value)} placeholder={t("e.g. Starting cash")} />
             </label>
             <ErrorBanner message={modalErr} />
             <div className="row-actions">
-              <button type="button" className="big-btn" disabled={busy} onClick={() => setModal(null)}>Cancel</button>
-              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? "Saving..." : "Save capital"}</button>
+              <button type="button" className="big-btn" disabled={busy} onClick={() => setModal(null)}>{t("Cancel")}</button>
+              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? t("Saving...") : t("Save capital")}</button>
             </div>
           </form>
         </ModalSheet>
       ) : null}
 
       {editTr && overview ? (
-        <ModalSheet title="Correct transfer" subtitle="Preview balance changes before saving." onClose={() => setEditTr(null)}>
+        <ModalSheet title={t("Correct transfer")} subtitle={t("Preview balance changes before saving.")} onClose={() => setEditTr(null)}>
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
             <ErrorBanner message={etErr} />
             <label className="field-label">
-              <span>From account</span>
+              <span>{t("From account")}</span>
               <select className="field-input" value={etFrom} onChange={(e) => { setEtFrom(Number(e.target.value)); setEtPreview(null); }}>
                 {!overview.accounts.some((a) => a.id === etFrom) ? (
-                  <option value={etFrom}>{editTr.fromAccountName} (archived)</option>
+                  <option value={etFrom}>{editTr.fromAccountName}  {t("(archived)")}</option>
                 ) : null}
                 {overview.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </label>
             <label className="field-label">
-              <span>To account</span>
+              <span>{t("To account")}</span>
               <select className="field-input" value={etTo} onChange={(e) => { setEtTo(Number(e.target.value)); setEtPreview(null); }}>
                 {!overview.accounts.some((a) => a.id === etTo) ? (
-                  <option value={etTo}>{editTr.toAccountName} (archived)</option>
+                  <option value={etTo}>{editTr.toAccountName}  {t("(archived)")}</option>
                 ) : null}
                 {overview.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </label>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <label className="field-label">
-                <span>Amount ({currency})</span>
+                <span>{t("Amount (")}{currency})</span>
                 <input className="field-input" inputMode="decimal" value={etAmt} onChange={(e) => { setEtAmt(e.target.value); setEtPreview(null); }} />
               </label>
               <label className="field-label">
-                <span>Fee ({currency})</span>
+                <span>{t("Fee (")}{currency})</span>
                 <input className="field-input" inputMode="decimal" value={etFee} onChange={(e) => { setEtFee(e.target.value); setEtPreview(null); }} placeholder="0" />
               </label>
             </div>
             <label className="field-label">
-              <span>Date</span>
+              <span>{t("Date")}</span>
               <input type="date" className="field-input" value={etDate} onChange={(e) => { setEtDate(e.target.value); setEtPreview(null); }} />
             </label>
             <label className="field-label">
-              <span>Note</span>
+              <span>{t("Note")}</span>
               <input className="field-input" value={etNote} onChange={(e) => { setEtNote(e.target.value); setEtPreview(null); }} />
             </label>
             <label className="field-label">
-              <span>Reason (optional)</span>
+              <span>{t("Reason (optional)")}</span>
               <input className="field-input" value={etReason} onChange={(e) => setEtReason(e.target.value)} />
             </label>
             {etPreview ? <CorrectionPreviewBox preview={etPreview} currency={currency} /> : null}
             <div className="row-actions">
-              <button type="button" className="big-btn" disabled={busy} onClick={() => setEditTr(null)}>Cancel</button>
+              <button type="button" className="big-btn" disabled={busy} onClick={() => setEditTr(null)}>{t("Cancel")}</button>
               {!etPreview ? (
-                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrectTransfer(true)}>{busy ? "Checking..." : "Preview changes"}</button>
+                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrectTransfer(true)}>{busy ? t("Checking...") : t("Preview changes")}</button>
               ) : (
-                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrectTransfer(false)}>{busy ? "Saving..." : "Save correction"}</button>
+                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrectTransfer(false)}>{busy ? t("Saving...") : t("Save correction")}</button>
               )}
             </div>
           </div>
@@ -755,16 +781,16 @@ export function CashBankScreen({
       ) : null}
 
       {voidTrId !== null ? (
-        <ModalSheet title="Void this transfer?" subtitle="Reverses the transfer and any transfer fee." onClose={() => setVoidTrId(null)}>
+        <ModalSheet title={t("Void this transfer?")} subtitle={t("Reverses the transfer and any transfer fee.")} onClose={() => setVoidTrId(null)}>
           {voidTrWarns.length > 0 ? (
             <div className="warn-banner" style={{ marginTop: 10 }}>
-              <strong>Heads up:</strong> Voiding will make{" "}
-              {voidTrWarns.map((w) => `${w.accountName} negative (${formatCentavos(w.afterBalanceCentavos, currency)})`).join(", ")}.
+              <strong>{t("Heads up:")}</strong>  {t("Voiding will make")}{" "}
+              {voidTrWarns.map((w) => t("{0} negative ({1})", { "0": w.accountName, "1": formatCentavos(w.afterBalanceCentavos, currency) })).join(", ")}.
             </div>
           ) : null}
           <div className="row-actions" style={{ marginTop: 14 }}>
-            <button type="button" className="big-btn" disabled={busy} onClick={() => setVoidTrId(null)}>Cancel</button>
-            <button type="button" className="big-btn danger" disabled={busy} onClick={() => void confirmVoidTransfer()}>{busy ? "Voiding..." : "Confirm void"}</button>
+            <button type="button" className="big-btn" disabled={busy} onClick={() => setVoidTrId(null)}>{t("Cancel")}</button>
+            <button type="button" className="big-btn danger" disabled={busy} onClick={() => void confirmVoidTransfer()}>{busy ? t("Voiding...") : t("Confirm void")}</button>
           </div>
         </ModalSheet>
       ) : null}

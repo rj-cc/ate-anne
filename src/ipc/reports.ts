@@ -38,6 +38,7 @@ export interface PeriodSalesRow {
 export interface BestSellerRow {
   productId: number;
   productName: string;
+  sellMode: "piece" | "kilo";
   qtySold: number;
   revenueCentavos: number;
   profitCentavos: number;

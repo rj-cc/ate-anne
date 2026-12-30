@@ -1,3 +1,4 @@
+use crate::domain::costing::{average_cost_per_unit_centavos, format_qty_csv};
 use crate::domain::money::Centavos;
 use crate::error::{AppError, AppResult};
 use crate::storage::reports::{self, DashboardSummary, ReportSummary};
@@ -292,7 +293,7 @@ pub fn export_business_csv(
                 "Status".into(),
             ]));
             let mut stmt = conn.prepare(
-                "SELECT p.name, c.name, p.sku, p.unit, p.default_price_centavos, p.stock_qty, p.stock_value_centavos, CASE WHEN p.deleted_at IS NOT NULL THEN 'deleted' WHEN p.archived_at IS NULL THEN 'active' ELSE 'archived' END
+                "SELECT p.name, c.name, p.sku, p.unit, p.sell_mode, p.default_price_centavos, p.stock_qty, p.stock_value_centavos, CASE WHEN p.deleted_at IS NOT NULL THEN 'deleted' WHEN p.archived_at IS NULL THEN 'active' ELSE 'archived' END
                  FROM products p
                  LEFT JOIN categories c ON c.business_id = p.business_id AND c.id = p.category_id
                  WHERE p.business_id = ?1
@@ -301,19 +302,27 @@ pub fn export_business_csv(
             let mut rows = stmt.query(params![business_id])?;
             let mut n = 0;
             while let Some(r) = rows.next()? {
-                let qty: i64 = r.get(5)?;
-                let val: i64 = r.get(6)?;
-                let avg = if qty > 0 { val / qty } else { 0 };
+                let sell_mode: String = r.get(4)?;
+                let qty: i64 = r.get(6)?;
+                let val: i64 = r.get(7)?;
+                let avg = average_cost_per_unit_centavos(qty, val, &sell_mode).unwrap_or(0);
+                let unit_col = r.get::<_, Option<String>>(3)?.unwrap_or_else(|| {
+                    if sell_mode == "kilo" {
+                        "kg".to_string()
+                    } else {
+                        "pcs".to_string()
+                    }
+                });
                 lines.push(csv_row(&[
                     r.get(0)?,
                     r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                     r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                    fmt_php_decimal(r.get(4)?),
-                    qty.to_string(),
+                    unit_col,
+                    fmt_php_decimal(r.get(5)?),
+                    format_qty_csv(qty, &sell_mode),
                     fmt_php_decimal(val),
                     fmt_php_decimal(avg),
-                    r.get(7)?,
+                    r.get(8)?,
                 ]));
                 n += 1;
             }
@@ -329,7 +338,7 @@ pub fn export_business_csv(
                 "Note".into(),
             ]));
             let mut stmt = conn.prepare(
-                "SELECT sm.local_date, p.name, sm.movement_type, sm.qty_delta, sm.value_delta_centavos, sm.note
+                "SELECT sm.local_date, p.name, p.sell_mode, sm.movement_type, sm.qty_delta, sm.value_delta_centavos, sm.note
                  FROM stock_movements sm
                  JOIN products p ON p.business_id = sm.business_id AND p.id = sm.product_id
                  WHERE sm.business_id = ?1 AND sm.local_date >= ?2 AND sm.local_date <= ?3
@@ -338,13 +347,20 @@ pub fn export_business_csv(
             let mut rows = stmt.query(params![business_id, from, to])?;
             let mut n = 0;
             while let Some(r) = rows.next()? {
+                let sell_mode: String = r.get(2)?;
+                let qd: i64 = r.get(4)?;
+                let qty_str = if sell_mode == "kilo" {
+                    format!("{} kg", format_qty_csv(qd, "kilo"))
+                } else {
+                    qd.to_string()
+                };
                 lines.push(csv_row(&[
                     r.get(0)?,
                     r.get(1)?,
-                    r.get(2)?,
-                    r.get::<_, i64>(3)?.to_string(),
-                    fmt_php_decimal(r.get(4)?),
-                    r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    r.get(3)?,
+                    qty_str,
+                    fmt_php_decimal(r.get(5)?),
+                    r.get::<_, Option<String>>(6)?.unwrap_or_default(),
                 ]));
                 n += 1;
             }

@@ -17,6 +17,10 @@ use std::path::Path;
 pub const PRODUCT_LIST_FORMAT: &str = "ate-anne-products";
 pub const PRODUCT_LIST_VERSION: u32 = 1;
 
+fn default_sell_mode() -> String {
+    "piece".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportedProductItem {
@@ -25,6 +29,8 @@ pub struct ExportedProductItem {
     pub sku: Option<String>,
     pub category_name: Option<String>,
     pub unit: Option<String>,
+    #[serde(default = "default_sell_mode")]
+    pub sell_mode: String,
     pub low_stock_threshold: Option<i64>,
     pub notes: Option<String>,
     pub stock_qty: i64,
@@ -57,6 +63,8 @@ pub struct ImportCandidate {
     pub sku: Option<String>,
     pub category_name: Option<String>,
     pub unit: Option<String>,
+    #[serde(default = "default_sell_mode")]
+    pub sell_mode: String,
     pub low_stock_threshold: Option<i64>,
     pub notes: Option<String>,
     pub stock_qty: i64,
@@ -158,6 +166,7 @@ pub fn export_product_list(
             sku: p.sku,
             category_name: p.category_name,
             unit: p.unit,
+            sell_mode: p.sell_mode,
             low_stock_threshold: p.low_stock_threshold,
             notes: p.notes,
             stock_qty: p.stock_qty,
@@ -227,6 +236,7 @@ pub fn preview_import_from_business(
                 sku: p.sku,
                 category_name: p.category_name,
                 unit: p.unit,
+                sell_mode: p.sell_mode,
                 low_stock_threshold: p.low_stock_threshold,
                 notes: p.notes,
                 stock_qty: p.stock_qty,
@@ -263,6 +273,14 @@ pub fn preview_import_from_backup(
         )
         .unwrap_or(0)
         > 0;
+    let has_sell_mode: bool = src_conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('products') WHERE name = 'sell_mode'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        > 0;
 
     let mut bstmt = src_conn.prepare("SELECT id, name FROM businesses ORDER BY id ASC")?;
     let biz_rows = bstmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
@@ -274,8 +292,13 @@ pub fn preview_import_from_backup(
         } else {
             ""
         };
+        let sell_mode_col = if has_sell_mode {
+            "COALESCE(p.sell_mode, 'piece')"
+        } else {
+            "'piece'"
+        };
         let sql = format!(
-            "SELECT p.name, p.default_price_centavos, p.sku, c.name, p.unit,
+            "SELECT p.name, p.default_price_centavos, p.sku, c.name, p.unit, {sell_mode_col},
                     p.low_stock_threshold, p.notes, p.stock_qty, p.stock_value_centavos
              FROM products p
              LEFT JOIN categories c ON c.business_id = p.business_id AND c.id = p.category_id
@@ -293,10 +316,11 @@ pub fn preview_import_from_backup(
                 sku,
                 category_name: r.get(3)?,
                 unit: r.get(4)?,
-                low_stock_threshold: r.get(5)?,
-                notes: r.get(6)?,
-                stock_qty: r.get(7)?,
-                stock_value_centavos: r.get(8)?,
+                sell_mode: r.get(5)?,
+                low_stock_threshold: r.get(6)?,
+                notes: r.get(7)?,
+                stock_qty: r.get(8)?,
+                stock_value_centavos: r.get(9)?,
                 is_duplicate: dup,
             })
         })?;
@@ -351,6 +375,7 @@ pub fn preview_import_from_list(
                 sku: p.sku,
                 category_name: p.category_name,
                 unit: p.unit,
+                sell_mode: p.sell_mode,
                 low_stock_threshold: p.low_stock_threshold,
                 notes: p.notes,
                 stock_qty: p.stock_qty,

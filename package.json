@@ -1,7 +1,7 @@
 {
   "name": "ate-anne",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -16,7 +16,8 @@
     "tauri": "tauri",
     "check:ipc": "node scripts/check-ipc-contract.mjs",
     "test:money": "node scripts/test-money-parsing.mjs",
-    "test:e2e": "node scripts/e2e-ui-test.mjs"
+    "test:e2e": "node scripts/e2e-ui-test.mjs",
+    "check:i18n": "node scripts/check-i18n.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.0",

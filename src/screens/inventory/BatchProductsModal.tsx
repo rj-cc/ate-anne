@@ -4,16 +4,19 @@ import { ErrorBanner, ModalSheet, formatCentavos, useSubmitLock } from "../../co
 import { extractErrorMessage, type Account } from "../../ipc/business";
 import { extractInsufficientFunds, type InsufficientFundsDetails } from "../../ipc/client";
 import { createProductsBatch, parseMoneyToCentavos } from "../../ipc/inventory";
+import { parseKgToGrams, parsePieceQty, type SellMode } from "../../utils/units";
+import { useI18n } from "../../i18n";
 
 interface RowState {
   name: string;
+  sellMode: SellMode;
   price: string;
   qty: string;
   unitCost: string;
   category: string;
 }
 
-const emptyRow = (): RowState => ({ name: "", price: "", qty: "", unitCost: "", category: "" });
+const emptyRow = (): RowState => ({ name: "", sellMode: "piece", price: "", qty: "", unitCost: "", category: "" });
 
 export function BatchProductsModal({
   businessId,
@@ -30,6 +33,7 @@ export function BatchProductsModal({
   onSaved: (count: number) => void;
   onAccountsChanged?: () => void;
 }) {
+  const { t } = useI18n();
   const [rows, setRows] = useState<RowState[]>([emptyRow(), emptyRow(), emptyRow()]);
   const [stockMode, setStockMode] = useState<"opening" | "purchase">("opening");
   const defaultCash = accounts.find((a) => a.kind === "cash") ?? accounts[0];
@@ -49,7 +53,7 @@ export function BatchProductsModal({
     setError("");
     const activeRows = rows.filter((r) => r.name.trim() !== "");
     if (activeRows.length === 0) {
-      setError("Enter at least one product name.");
+      setError(t("Enter at least one product name."));
       return;
     }
     const items: { name: string; defaultPriceCentavos: number; categoryName?: string; qty?: number; totalCostCentavos?: number }[] = [];
@@ -57,22 +61,22 @@ export function BatchProductsModal({
       const r = activeRows[i];
       const p = parseMoneyToCentavos(r.price);
       if (p === null || p < 0) {
-        setError(`Enter a valid selling price for "${r.name}".`);
+        setError(t("Enter a valid selling price for \"{0}\".", { "0": r.name }));
         return;
       }
       let qty: number | undefined;
       let totalCostCentavos: number | undefined;
       if (r.qty.trim() !== "") {
-        const q = Number.parseInt(r.qty.trim(), 10);
+        const q = r.sellMode === "kilo" ? (parseKgToGrams(r.qty) ?? -1) : (parsePieceQty(r.qty) ?? -1);
         if (Number.isNaN(q) || q < 0) {
-          setError(`Enter a valid quantity for "${r.name}".`);
+          setError(t("Enter a valid quantity for \"{0}\".", { "0": r.name }));
           return;
         }
         if (q > 0) {
           qty = q;
           const uc = parseMoneyToCentavos(r.unitCost || "0");
           if (uc === null || uc < 0) {
-            setError(`Enter a valid cost per piece for "${r.name}".`);
+            setError(t("Enter a valid cost per piece for \"{0}\".", { "0": r.name }));
             return;
           }
           totalCostCentavos = uc * q;
@@ -111,8 +115,8 @@ export function BatchProductsModal({
 
   return (
     <ModalSheet
-      title="Add several products"
-      subtitle="Add multiple products at once. Leave blank rows empty."
+      title={t("Add several products")}
+      subtitle={t("Add multiple products at once. Leave blank rows empty.")}
       onClose={onClose}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
@@ -124,20 +128,22 @@ export function BatchProductsModal({
             className={stockMode === "opening" ? "chip active" : "chip"}
             onClick={() => setStockMode("opening")}
           >
-            Opening stock (already owned)
+            
+            {t("Opening stock (already owned)")}
           </button>
           <button
             type="button"
             className={stockMode === "purchase" ? "chip active" : "chip"}
             onClick={() => setStockMode("purchase")}
           >
-            Bought now (deduct money)
+            
+            {t("Bought now (deduct money)")}
           </button>
         </div>
 
         {stockMode === "purchase" && accounts.length > 0 ? (
           <label className="field-label">
-            <span>Paid from</span>
+            <span>{t("Paid from")}</span>
             <select
               className="field-input"
               value={accountId}
@@ -155,20 +161,21 @@ export function BatchProductsModal({
         {rows.map((r, idx) => (
           <div key={idx} className="card" style={{ padding: 10, display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span className="muted" style={{ fontSize: 12 }}>Product #{idx + 1}</span>
+              <span className="muted" style={{ fontSize: 12 }}>{t("Product #")}{idx + 1}</span>
               {rows.length > 1 ? (
                 <button
                   type="button"
                   className="chip"
                   onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
                 >
-                  Remove
+                  
+                  {t("Remove")}
                 </button>
               ) : null}
             </div>
             <input
               className="field-input"
-              placeholder="Product name *"
+              placeholder={t("Product name *")}
               value={r.name}
               onChange={(e) => updateRow(idx, { name: e.target.value })}
             />
@@ -176,21 +183,21 @@ export function BatchProductsModal({
               <input
                 className="field-input"
                 inputMode="decimal"
-                placeholder="Price *"
+                placeholder={t("Price *")}
                 value={r.price}
                 onChange={(e) => updateRow(idx, { price: e.target.value })}
               />
               <input
                 className="field-input"
                 inputMode="numeric"
-                placeholder="Qty"
+                placeholder={r.sellMode === "kilo" ? t("kg") : t("Qty")}
                 value={r.qty}
                 onChange={(e) => updateRow(idx, { qty: e.target.value })}
               />
               <input
                 className="field-input"
                 inputMode="decimal"
-                placeholder="Cost/pc"
+                placeholder={t("Cost/pc")}
                 value={r.unitCost}
                 onChange={(e) => updateRow(idx, { unitCost: e.target.value })}
               />
@@ -203,15 +210,17 @@ export function BatchProductsModal({
           className="chip"
           onClick={() => setRows((prev) => [...prev, emptyRow()])}
         >
-          + Add another row
+          
+          {t("+ Add another row")}
         </button>
 
         <div className="row-actions" style={{ marginTop: 4 }}>
           <button type="button" className="big-btn" disabled={busy} onClick={onClose}>
-            Cancel
+            
+            {t("Cancel")}
           </button>
           <button type="button" className="big-btn primary" disabled={busy} onClick={() => void save()}>
-            {busy ? "Saving..." : "Save all"}
+            {busy ? t("Saving...") : t("Save all")}
           </button>
         </div>
       </div>

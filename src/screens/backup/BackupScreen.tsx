@@ -13,6 +13,7 @@ import {
   type IntegrityReport,
 } from "../../ipc/backup";
 import { extractErrorMessage } from "../../ipc/business";
+import { useI18n } from "../../i18n";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -34,6 +35,7 @@ export function BackupScreen({
   onRestored: () => void;
   onOpenReports: () => void;
 }) {
+  const { t } = useI18n();
   const [status, setStatus] = useState<BackupStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const { busy, runLocked } = useSubmitLock();
@@ -66,16 +68,16 @@ export function BackupScreen({
       try {
         const res = await saveBackupViaSaf();
         if (res.cancelled) {
-          setNotice("Backup cancelled. A local copy was still prepared inside the app.");
+          setNotice(t("Backup cancelled. A local copy was still prepared inside the app."));
           await load();
           return;
         }
-        const name = res.displayName || res.entry?.fileName || "backup file";
+        const name = res.displayName || res.entry?.fileName || t("backup file");
         const sizeLabel = res.entry ? ` (${formatBytes(res.entry.sizeBytes)})` : "";
         if (res.savedExternally && res.verified) {
-          setNotice(`Saved ${name}${sizeLabel} and verified that the copy matches.`);
+          setNotice(t("Saved {0}{1} and verified that the copy matches.", { "0": name, "1": sizeLabel }));
         } else {
-          setNotice(`Saved ${name}${sizeLabel} on this device.`);
+          setNotice(t("Saved {0}{1} on this device.", { "0": name, "1": sizeLabel }));
         }
         await load();
       } catch (err) {
@@ -91,12 +93,12 @@ export function BackupScreen({
       try {
         const picked = await pickBackupFile();
         if (picked.cancelled || !picked.stagedPath) {
-          setNotice("Restore cancelled.");
+          setNotice(t("Restore cancelled."));
           return;
         }
         setPendingRestore({
           sourcePath: picked.stagedPath,
-          displayName: picked.displayName || "Selected backup file",
+          displayName: picked.displayName || t("Selected backup file"),
           businessesCount: picked.businessesCount,
           isStaged: true,
         });
@@ -127,7 +129,7 @@ export function BackupScreen({
         const res = await restoreBackup(pendingRestore.sourcePath);
         setPendingRestore(null);
         setNotice(
-          `Restored ${res.businessesCount} business(es). An automatic safety copy of your previous data was saved first.`,
+          t("Restored {0} business(es). An automatic safety copy of your previous data was saved first.", { "0": res.businessesCount }),
         );
         await load();
         onRestored();
@@ -145,9 +147,9 @@ export function BackupScreen({
       try {
         const res = await shareBackupFile(filePath);
         if (res.shared) {
-          setNotice(`Opened share sheet for ${fileName}.`);
+          setNotice(t("Opened share sheet for {0}.", { "0": fileName }));
         } else {
-          setNotice(`Backup file is saved at: ${res.fallback ?? filePath}`);
+          setNotice(t("Backup file is saved at: {0}", { "0": res.fallback ?? filePath }));
         }
       } catch (err) {
         setError(extractErrorMessage(err));
@@ -185,19 +187,19 @@ export function BackupScreen({
       >
         <img
           src={mascotBackup}
-          alt="Ate Anne keeping backups safe"
+          alt={t("Ate Anne keeping backups safe")}
           style={{ width: 68, height: "auto", flex: "0 0 auto" }}
         />
         <div style={{ flex: 1 }}>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>Keep a copy of your books</div>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>{t("Keep a copy of your books")}</div>
           <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
-            Saves one backup file for all businesses on this phone, then checks that the saved
-            copy matches. Keep a copy in Downloads, Google Drive, or another phone.
+            
+            {t("Saves one backup file for all businesses on this phone, then checks that the saved copy matches. Keep a copy in Downloads, Google Drive, or another phone.")}
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 6, fontWeight: 600 }}>
             {status?.lastBackupAt
-              ? `Last backup: ${status.lastBackupAt.slice(0, 10)}`
-              : "No backup saved yet"}
+              ? t("Last backup: {0}", { "0": status.lastBackupAt.slice(0, 10) })
+              : t("No backup saved yet")}
           </div>
         </div>
       </div>
@@ -211,11 +213,11 @@ export function BackupScreen({
             background: "var(--bg-subtle)",
           }}
         >
-          <div style={{ fontWeight: 700, fontSize: 14 }}>Time for a fresh backup</div>
+          <div style={{ fontWeight: 700, fontSize: 14 }}>{t("Time for a fresh backup")}</div>
           <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
             {status.lastBackupAt
-              ? `Your last backup was ${status.daysSinceLastBackup ?? 7}+ days ago. Save a new copy so your recent sales are safe.`
-              : "You have not saved a backup yet. Save a copy to Downloads or Google Drive."}
+              ? t("Your last backup was {0}+ days ago. Save a new copy so your recent sales are safe.", { "0": status.daysSinceLastBackup ?? 7 })
+              : t("You have not saved a backup yet. Save a copy to Downloads or Google Drive.")}
           </div>
         </div>
       ) : null}
@@ -226,7 +228,7 @@ export function BackupScreen({
         disabled={busy}
         onClick={() => void handleSaveBackup()}
       >
-        {busy ? "Working..." : "Back up now"}
+        {busy ? t("Working...") : t("Back up now")}
       </button>
 
       <button
@@ -235,7 +237,8 @@ export function BackupScreen({
         disabled={busy}
         onClick={() => void handlePickRestoreFile()}
       >
-        Restore from backup file
+        
+        {t("Restore from backup file")}
       </button>
 
       <div className="row-actions">
@@ -245,10 +248,12 @@ export function BackupScreen({
           disabled={busy}
           onClick={() => void handleIntegrityCheck()}
         >
-          Check my records
+          
+          {t("Check my records")}
         </button>
         <button type="button" className="big-btn" onClick={onOpenReports}>
-          Export CSV
+          
+          {t("Export CSV")}
         </button>
       </div>
 
@@ -268,28 +273,31 @@ export function BackupScreen({
               color: integrity.ok ? "var(--ok-fg)" : "var(--danger)",
             }}
           >
-            {integrity.ok ? "All records look healthy" : "Record issues found"}
+            {integrity.ok ? t("All records look healthy") : t("Record issues found")}
           </div>
           <div style={{ fontSize: 13 }}>{integrity.summary}</div>
           <div className="muted" style={{ fontSize: 12 }}>
-            File check: {integrity.sqliteIntegrity} · Linked record errors:{" "}
-            {integrity.foreignKeyErrors} · Balance mismatches:{" "}
-            {integrity.accountMismatches.length} · Stock mismatches:{" "}
+            
+            {t("File check:")} {integrity.sqliteIntegrity}  {t("· Linked record errors:")}{" "}
+            {integrity.foreignKeyErrors}  {t("· Balance mismatches:")}{" "}
+            {integrity.accountMismatches.length}  {t("· Stock mismatches:")}{" "}
             {integrity.productMismatches.length}
           </div>
         </div>
       ) : null}
 
       <div>
-        <SectionLabel>Recent backups</SectionLabel>
+        <SectionLabel>{t("Recent backups")}</SectionLabel>
         <div className="card">
           {loading ? (
             <div style={{ padding: 14 }} className="muted">
-              Loading backups...
+              
+              {t("Loading backups...")}
             </div>
           ) : backups.length === 0 ? (
             <div style={{ padding: 16 }} className="muted">
-              No backups saved yet. Tap &ldquo;Back up now&rdquo; above to save a copy.
+              
+              {t("No backups saved yet. Tap “Back up now” above to save a copy.")}
             </div>
           ) : (
             backups.map((b) => (
@@ -304,7 +312,7 @@ export function BackupScreen({
                   </div>
                   <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
                     {b.createdAt.slice(0, 10)} · {formatBytes(b.sizeBytes)} ·{" "}
-                    {b.destination === "external" ? "Saved & verified" : "On this device"}
+                    {b.destination === "external" ? t("Saved & verified") : t("On this device")}
                   </div>
                 </div>
                 {b.existsOnDisk ? (
@@ -315,7 +323,8 @@ export function BackupScreen({
                       disabled={busy}
                       onClick={() => void handleShareBackup(b.filePath, b.fileName)}
                     >
-                      Share
+                      
+                      {t("Share")}
                     </button>
                     <button
                       type="button"
@@ -329,12 +338,14 @@ export function BackupScreen({
                         })
                       }
                     >
-                      Restore
+                      
+                      {t("Restore")}
                     </button>
                   </div>
                 ) : (
                   <span className="muted" style={{ fontSize: 11 }}>
-                    Saved outside app
+                    
+                    {t("Saved outside app")}
                   </span>
                 )}
               </div>
@@ -345,8 +356,8 @@ export function BackupScreen({
 
       {pendingRestore ? (
         <ModalSheet
-          title="Replace all data with this backup?"
-          subtitle="Restoring replaces every business and record currently on this phone. Ate Anne saves an automatic safety copy first so nothing is lost if something goes wrong."
+          title={t("Replace all data with this backup?")}
+          subtitle={t("Restoring replaces every business and record currently on this phone. Ate Anne saves an automatic safety copy first so nothing is lost if something goes wrong.")}
           onClose={() => void handleCloseRestoreModal()}
         >
           <div className="note-box" style={{ wordBreak: "break-all", fontSize: 13 }}>
@@ -354,7 +365,8 @@ export function BackupScreen({
             {pendingRestore.businessesCount !== undefined &&
             pendingRestore.businessesCount !== null ? (
               <div className="muted" style={{ marginTop: 4 }}>
-                Verified backup · {pendingRestore.businessesCount} business(es)
+                
+                {t("Verified backup ·")} {pendingRestore.businessesCount}  {t("business(es)")}
               </div>
             ) : null}
           </div>
@@ -365,7 +377,8 @@ export function BackupScreen({
               disabled={busy}
               onClick={() => void handleCloseRestoreModal()}
             >
-              Cancel
+              
+              {t("Cancel")}
             </button>
             <button
               type="button"
@@ -373,7 +386,7 @@ export function BackupScreen({
               disabled={busy}
               onClick={() => void handleConfirmRestore()}
             >
-              {busy ? "Restoring..." : "Restore now"}
+              {busy ? t("Restoring...") : t("Restore now")}
             </button>
           </div>
         </ModalSheet>

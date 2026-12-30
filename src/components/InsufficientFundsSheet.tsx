@@ -3,6 +3,7 @@ import type { InsufficientFundsDetails } from "../ipc/client";
 import { recordOwnerEntry } from "../ipc/finance";
 import { parseMoneyToCentavos } from "../ipc/inventory";
 import { ErrorBanner, formatCentavos, KV, ModalSheet, useSubmitLock } from "./Ui";
+import { useI18n } from "../i18n";
 
 export function InsufficientFundsSheet({
   businessId,
@@ -21,11 +22,12 @@ export function InsufficientFundsSheet({
   onFunded: () => void;
   onSwitchToOpening?: () => void;
 }) {
+  const { t } = useI18n();
   const [addingCapital, setAddingCapital] = useState(false);
   const [amountStr, setAmountStr] = useState(
     (details.shortfallCentavos / 100).toFixed(details.shortfallCentavos % 100 === 0 ? 0 : 2),
   );
-  const [note, setNote] = useState("Added capital");
+  const [note, setNote] = useState(t("Added capital"));
   const [err, setErr] = useState("");
   const { busy, runLocked } = useSubmitLock();
 
@@ -33,7 +35,7 @@ export function InsufficientFundsSheet({
     setErr("");
     const centavos = parseMoneyToCentavos(amountStr);
     if (centavos === null || centavos <= 0) {
-      setErr("Enter a valid amount greater than zero.");
+      setErr(t("Enter a valid amount greater than zero."));
       return;
     }
     await runLocked(async () => {
@@ -48,29 +50,29 @@ export function InsufficientFundsSheet({
         });
         onFunded();
       } catch (e) {
-        setErr(typeof e === "string" ? e : (e as { message?: string })?.message ?? "Could not add capital.");
+        setErr(typeof e === "string" ? e : (e as { message?: string })?.message ?? t("Could not add capital."));
       }
     });
   }
 
   return (
     <ModalSheet
-      title="Not enough money"
+      title={t("Not enough money")}
       subtitle={message}
       onClose={onClose}
     >
       <div className="card" style={{ marginTop: 12, padding: 12 }}>
-        <KV k="Account" v={details.accountName} />
-        <KV k="Available" v={formatCentavos(details.availableCentavos, currency)} />
-        <KV k="Needed" v={formatCentavos(details.requiredCentavos, currency)} />
-        <KV k="Short by" v={formatCentavos(details.shortfallCentavos, currency)} strong />
+        <KV k={t("Account")} v={details.accountName} />
+        <KV k={t("Available")} v={formatCentavos(details.availableCentavos, currency)} />
+        <KV k={t("Needed")} v={formatCentavos(details.requiredCentavos, currency)} />
+        <KV k={t("Short by")} v={formatCentavos(details.shortfallCentavos, currency)} strong />
       </div>
 
       {addingCapital ? (
         <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 10 }}>
           <ErrorBanner message={err} />
           <label className="field-label">
-            <span>Add capital to {details.accountName} ({currency})</span>
+            <span>{t("Add capital to")} {details.accountName} ({currency})</span>
             <input
               className="field-input"
               inputMode="decimal"
@@ -80,12 +82,12 @@ export function InsufficientFundsSheet({
             />
           </label>
           <label className="field-label">
-            <span>Note (optional)</span>
+            <span>{t("Note (optional)")}</span>
             <input
               className="field-input"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Owner cash added"
+              placeholder={t("e.g. Owner cash added")}
             />
           </label>
           <div style={{ display: "flex", gap: 8 }}>
@@ -96,7 +98,8 @@ export function InsufficientFundsSheet({
               disabled={busy}
               onClick={() => setAddingCapital(false)}
             >
-              Back
+              
+              {t("Back")}
             </button>
             <button
               type="button"
@@ -105,7 +108,7 @@ export function InsufficientFundsSheet({
               disabled={busy}
               onClick={submitCapital}
             >
-              {busy ? "Saving..." : "Save capital"}
+              {busy ? t("Saving...") : t("Save capital")}
             </button>
           </div>
         </div>
@@ -116,7 +119,8 @@ export function InsufficientFundsSheet({
             className="big-btn primary"
             onClick={() => setAddingCapital(true)}
           >
-            Add capital to {details.accountName}
+            
+            {t("Add capital to")} {details.accountName}
           </button>
           {onSwitchToOpening ? (
             <button
@@ -124,7 +128,8 @@ export function InsufficientFundsSheet({
               className="big-btn"
               onClick={onSwitchToOpening}
             >
-              Already owned (opening stock)
+              
+              {t("Already owned (opening stock)")}
             </button>
           ) : null}
           <button
@@ -132,7 +137,8 @@ export function InsufficientFundsSheet({
             className="big-btn"
             onClick={onClose}
           >
-            Use another account
+            
+            {t("Use another account")}
           </button>
         </div>
       )}

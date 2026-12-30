@@ -5,6 +5,7 @@ export interface StockInLineDetail {
   id: number;
   productId: number;
   productName: string;
+  sellMode: "piece" | "kilo";
   qty: number;
   lineAmountCentavos: number;
   shippingShareCentavos: number;

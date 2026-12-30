@@ -27,6 +27,7 @@ pub struct CreateBusinessInput {
     pub name: String,
     pub currency: Option<String>,
     pub low_stock_default: Option<i64>,
+    pub low_stock_kilo_default: Option<i64>,
     pub receipt_footer: Option<String>,
 }
 
@@ -37,6 +38,7 @@ pub struct UpdateBusinessInput {
     pub name: String,
     pub currency: Option<String>,
     pub low_stock_default: Option<i64>,
+    pub low_stock_kilo_default: Option<i64>,
     pub receipt_footer: Option<String>,
 }
 
@@ -79,8 +81,9 @@ pub fn create_business(
         Some(ref c) if !c.trim().is_empty() => validate_currency(c)?,
         _ => "PHP".to_string(),
     };
-    let low_stock_default = input.low_stock_default.unwrap_or(0);
-    if low_stock_default < 0 {
+    let low_stock_default = input.low_stock_default.unwrap_or(5);
+    let low_stock_kilo_default = input.low_stock_kilo_default.unwrap_or(1000);
+    if low_stock_default < 0 || low_stock_kilo_default < 0 {
         return Err(AppError::Validation(
             "Default low-stock threshold cannot be negative.".into(),
         ));
@@ -96,9 +99,9 @@ pub fn create_business(
     let business_id = tx.last_insert_rowid();
 
     tx.execute(
-        "INSERT INTO business_settings (business_id, currency, low_stock_default, receipt_footer)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![business_id, currency, low_stock_default, receipt_footer],
+        "INSERT INTO business_settings (business_id, currency, low_stock_default, low_stock_kilo_default, receipt_footer)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![business_id, currency, low_stock_default, low_stock_kilo_default, receipt_footer],
     )?;
 
     for (acct_name, kind, sort_order) in DEFAULT_ACCOUNTS {
@@ -238,4 +241,26 @@ fn load_detail(conn: &Connection, business: Business) -> AppResult<BusinessDetai
         settings,
         accounts,
     })
+}
+
+pub fn get_app_language(conn: &Connection) -> AppResult<String> {
+    let val = crate::storage::business::get_app_setting(conn, "language")?;
+    Ok(match val.as_deref() {
+        Some("fil") => "fil".to_string(),
+        _ => "en".to_string(),
+    })
+}
+
+pub fn set_app_language(conn: &Connection, language: &str) -> AppResult<String> {
+    let normalized = match language.trim().to_lowercase().as_str() {
+        "fil" | "tl" => "fil",
+        "en" => "en",
+        _ => {
+            return Err(AppError::Validation(
+                "Language must be 'en' or 'fil'.".into(),
+            ))
+        }
+    };
+    crate::storage::business::set_app_setting(conn, "language", normalized)?;
+    Ok(normalized.to_string())
 }

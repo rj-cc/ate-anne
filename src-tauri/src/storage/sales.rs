@@ -33,6 +33,8 @@ pub struct SaleItemDetail {
     pub id: i64,
     pub product_id: i64,
     pub product_name: String,
+    pub sell_mode: String,
+    pub entered_by_amount: bool,
     pub qty: i64,
     pub unit_price_centavos: Centavos,
     pub line_total_centavos: Centavos,
@@ -128,7 +130,7 @@ pub fn list_sales(
     let mut stmt = conn.prepare(
         "SELECT s.id, s.business_id, s.receipt_no, s.total_centavos, s.discount_centavos,
                 COALESCE(SUM(si.cogs_centavos), 0) AS cogs,
-                COALESCE(SUM(si.qty), 0) AS item_count,
+                COUNT(si.id) AS item_count,
                 COALESCE(GROUP_CONCAT(p.name, ', '), '') AS preview,
                 s.note, s.occurred_at, s.local_date, s.status,
                 s.is_credit, s.customer_name,

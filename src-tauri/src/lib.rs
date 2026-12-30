@@ -34,6 +34,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::business::get_startup_state,
+            commands::business::get_app_language,
+            commands::business::set_app_language,
             commands::business::list_businesses,
             commands::business::get_business_detail,
             commands::business::create_business,
@@ -46,6 +48,7 @@ pub fn run() {
             commands::inventory::get_product_detail,
             commands::inventory::create_product,
             commands::inventory::update_product,
+            commands::inventory::update_product_price,
             commands::inventory::archive_product,
             commands::inventory::restore_product,
             commands::inventory::delete_product,

@@ -7,10 +7,45 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+pub const CURRENT_SCHEMA_VERSION: i64 = 4;
 pub const BACKUP_REMINDER_DAYS: i64 = 7;
 
 const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+
+const DATA_TABLES_V1: &[&str] = &[
+    "businesses",
+    "business_settings",
+    "accounts",
+    "products",
+    "sales",
+    "sale_items",
+    "sale_payments",
+    "stock_ins",
+    "stock_in_lines",
+    "stock_movements",
+    "expenses",
+    "owner_entries",
+    "transfers",
+    "money_entries",
+];
+
+const DATA_TABLES_V2: &[&str] = &[
+    "businesses",
+    "business_settings",
+    "accounts",
+    "products",
+    "sales",
+    "sale_items",
+    "sale_payments",
+    "stock_ins",
+    "stock_in_lines",
+    "credit_payments",
+    "stock_movements",
+    "expenses",
+    "owner_entries",
+    "transfers",
+    "money_entries",
+];
 
 const DATA_TABLES: &[&str] = &[
     "businesses",
@@ -104,8 +139,16 @@ pub fn sha256_file(path: &Path) -> AppResult<String> {
 /// Embedded inside the standalone .sqlite backup file so tampering is detected
 /// even when the backup file travels alone without a separate checksum file.
 pub fn compute_logical_content_digest(conn: &Connection) -> AppResult<String> {
+    let uv: i64 = conn
+        .query_row("PRAGMA user_version;", [], |row| row.get(0))
+        .unwrap_or(CURRENT_SCHEMA_VERSION);
+    let tables = match uv {
+        1 => DATA_TABLES_V1,
+        2 => DATA_TABLES_V2,
+        _ => DATA_TABLES,
+    };
     let mut hasher = Sha256::new();
-    for table in DATA_TABLES {
+    for table in tables {
         hasher.update(b"TABLE:");
         hasher.update(table.as_bytes());
         hasher.update(b"\n");
@@ -196,15 +239,29 @@ pub fn run_integrity_check(conn: &Connection) -> AppResult<IntegrityReport> {
         }
     }
 
-    let mut prod_stmt = conn.prepare(
-        "SELECT p.id, b.name, p.name, p.stock_qty, p.stock_value_centavos,
+    let has_sell_mode: bool = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('products') WHERE name = 'sell_mode'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        > 0;
+    let sell_mode_expr = if has_sell_mode {
+        "p.sell_mode"
+    } else {
+        "'piece'"
+    };
+    let prod_sql = format!(
+        "SELECT p.id, b.name, p.name, {sell_mode_expr}, p.stock_qty, p.stock_value_centavos,
                 COALESCE((SELECT SUM(sm.qty_delta) FROM stock_movements sm
                           WHERE sm.business_id = p.business_id AND sm.product_id = p.id), 0),
                 COALESCE((SELECT SUM(sm.value_delta_centavos) FROM stock_movements sm
                           WHERE sm.business_id = p.business_id AND sm.product_id = p.id), 0)
          FROM products p
-         JOIN businesses b ON b.id = p.business_id",
-    )?;
+         JOIN businesses b ON b.id = p.business_id"
+    );
+    let mut prod_stmt = conn.prepare(&prod_sql)?;
     let mut product_mismatches = Vec::new();
     let mut negative_stock_products = Vec::new();
     let prod_rows = prod_stmt.query_map([], |row| {
@@ -212,17 +269,19 @@ pub fn run_integrity_check(conn: &Connection) -> AppResult<IntegrityReport> {
             row.get::<_, i64>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?,
+            row.get::<_, String>(3)?,
             row.get::<_, i64>(4)?,
             row.get::<_, i64>(5)?,
             row.get::<_, i64>(6)?,
+            row.get::<_, i64>(7)?,
         ))
     })?;
     for r in prod_rows {
-        let (_id, biz, prod, qty, val, l_qty, l_val) = r?;
+        let (_id, biz, prod, sell_mode, qty, val, l_qty, l_val) = r?;
         if qty != l_qty || val != l_val {
+            let unit_lbl = if sell_mode == "kilo" { "g" } else { "pcs" };
             product_mismatches.push(format!(
-                "{biz} / {prod}: stored ({qty} pcs, {val}) != ledger ({l_qty} pcs, {l_val})"
+                "{biz} / {prod}: stored ({qty} {unit_lbl}, {val}) != ledger ({l_qty} {unit_lbl}, {l_val})"
             ));
         }
         if qty < 0 || val < 0 {

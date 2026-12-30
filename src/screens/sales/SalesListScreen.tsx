@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ErrorBanner, Note, SectionLabel, formatCentavos } from "../../components/Ui";
 import { extractErrorMessage } from "../../ipc/business";
 import { getSalesList, type SaleSummary } from "../../ipc/sales";
+import { useI18n } from "../../i18n";
 
 export function SalesListScreen({
   businessId,
@@ -18,6 +19,7 @@ export function SalesListScreen({
   onOpenPending: () => void;
   onOpenSale: (saleId: number) => void;
 }) {
+  const { t } = useI18n();
   const [sales, setSales] = useState<SaleSummary[]>([]);
   const [months, setMonths] = useState<string[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -52,10 +54,12 @@ export function SalesListScreen({
   return (
     <div className="screen-pad">
       <button type="button" className="big-btn primary" onClick={onNewSale}>
-        + Record a sale
+        
+        {t("+ Record a sale")}
       </button>
       <button type="button" className="big-btn" style={{ marginTop: 8 }} onClick={onOpenPending}>
-        Pending payments (utang)
+        
+        {t("Pending payments (utang)")}
       </button>
 
       <ErrorBanner message={error} />
@@ -66,7 +70,7 @@ export function SalesListScreen({
           style={{ width: "100%", textAlign: "left", cursor: "pointer" }}
           onClick={onNewSale}
         >
-          <strong>Resume unfinished sale</strong> ({draftItemCount} item{draftItemCount === 1 ? "" : "s"} saved in draft) ›
+          <strong>{t("Resume unfinished sale")}</strong> ({t(draftItemCount === 1 ? "{0} item saved in draft" : "{0} items saved in draft", { "0": draftItemCount })}) ›
         </button>
       ) : null}
 
@@ -76,7 +80,7 @@ export function SalesListScreen({
           className={includeReplaced ? "chip active" : "chip"}
           onClick={() => setIncludeReplaced((v) => !v)}
         >
-          {includeReplaced ? "Showing replaced sales" : "Show replaced sales"}
+          {includeReplaced ? t("Showing replaced sales") : t("Show replaced sales")}
         </button>
       </div>
       <div style={{ marginTop: 10 }}>
@@ -84,7 +88,7 @@ export function SalesListScreen({
           className="field-input"
           type="search"
           value={search}
-          placeholder="Search receipt #, product, or note..."
+          placeholder={t("Search receipt #, product, or note...")}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
@@ -96,7 +100,8 @@ export function SalesListScreen({
             className={month === "" ? "chip active" : "chip"}
             onClick={() => setMonth("")}
           >
-            All months
+            
+            {t("All months")}
           </button>
           {months.map((m) => (
             <button
@@ -111,13 +116,13 @@ export function SalesListScreen({
         </div>
       ) : null}
 
-      <SectionLabel>Sales ({sales.length})</SectionLabel>
+      <SectionLabel>{t("Sales (")}{sales.length})</SectionLabel>
 
       {sales.length === 0 && !loading ? (
         <Note>
           {search || month
-            ? "No sales match this filter."
-            : "No sales recorded yet. Tap '+ Record a sale' to log your first sale."}
+            ? t("No sales match this filter.")
+            : t("No sales recorded yet. Tap '+ Record a sale' to log your first sale.")}
         </Note>
       ) : (
         <div className="card">
@@ -131,17 +136,17 @@ export function SalesListScreen({
             >
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 600 }}>
-                  #{s.receiptNo}{s.correctedFromReceiptNo ? ` · corrected from #${s.correctedFromReceiptNo}` : ""}{s.replacedByReceiptNo ? ` · replaced by #${s.replacedByReceiptNo}` : ""} · {s.itemsPreview || String(s.itemCount) + " item(s)"}
+                  #{s.receiptNo}{s.correctedFromReceiptNo ? t(" · corrected from #{0}", { "0": s.correctedFromReceiptNo }) : ""}{s.replacedByReceiptNo ? t(" · replaced by #{0}", { "0": s.replacedByReceiptNo }) : ""} · {s.itemsPreview || t("{0} item(s)", { "0": s.itemCount })}
                 </div>
                 <div className="muted">
                   {s.localDate}
                   {s.status === "voided"
-                    ? " · VOIDED"
-                    : " · Tubo " + formatCentavos(s.profitCentavos, currency)}
+                    ? t(" · VOIDED")
+                    : " · " + t("Tubo") + " " + formatCentavos(s.profitCentavos, currency)}
                   {s.status !== "voided" && s.isCredit && s.balanceCentavos > 0
-                    ? " · Pending " + formatCentavos(s.balanceCentavos, currency) + (s.customerName ? " (" + s.customerName + ")" : "")
+                    ? " · " + t("Pending") + " " + formatCentavos(s.balanceCentavos, currency) + (s.customerName ? " (" + s.customerName + ")" : "")
                     : s.isCredit
-                    ? " · Utang"
+                    ? t(" · Utang")
                     : ""}
                 </div>
               </div>
@@ -161,7 +166,7 @@ export function SalesListScreen({
           disabled={loading}
           onClick={() => void load(sales.length, true)}
         >
-          {loading ? "Loading..." : "Load more sales"}
+          {loading ? t("Loading...") : t("Load more sales")}
         </button>
       ) : null}
     </div>

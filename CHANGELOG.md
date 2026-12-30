@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.0] - 2026-12-30
+### Added
+- **Per-kilo goods (by weight or exact peso amount)**: products can be sold by piece or by kilo (`sell_mode`, stored internally as integer grams; schema migration `0004_v1_3.sql`). Existing products remain pieces. Every screen, report, receipt, CSV export, and integrity check keeps pieces and kilos separate (never adding grams and pieces into one total).
+- **Sell by weight or exact peso amount**: in New Sale, tap any kilo product to enter either weight in kg (e.g. `0.350 kg`) or an exact peso amount (e.g. `₱100` at `₱56/kg` → `1.786 kg`, charging an exact `₱100` that survives receipts, corrections, no-op corrections, voids, and reports). Stock in accepts kg with cost per kg or total cost.
+- **Quick selling-price edit**: update any product's selling price directly from Inventory or New Sale while seeing average cost and estimated margin. Applies only to future sales; single-sale one-off price overrides continue to work as before.
+- **Spoilage, trimming & weight-loss recording**: record losses with quick reason chips (Spoiled, Trimmed / bones, Dried out / weight loss, Counts differ, Damaged / broken, Lost / missing) either by lost weight/count or by actual weighed amount on hand, valued at average cost and counted as a loss.
+- **English / Filipino language switch**: switch between English (default) and natural everyday Filipino on the first-run Welcome screen, More screen, and Business Settings, translating all screens and user-facing errors while leaving user business data untouched.
+- **Default low-stock warnings for new businesses**: newly created businesses default to `5 pcs` for piece products and `1 kg` (`1000 g`) for kilo products. Existing businesses keep their existing settings unchanged.
+
+### Fixed
+- **Backup restore compatibility across versions**: logical content digest and integrity check now match the backup's own schema version (`user_version` 1, 2, 3, or 4), so real v1.0.0, v1.1.0, and v1.2.0 SQLite backups restore cleanly into v1.3.0 without false digest rejections.
+
 ## [1.2.0] - 2026-12-30
 ### Added
 - **Optional fingerprint lock** on Android (More → Privacy → Fingerprint lock): unlocks via Android BiometricPrompt with automatic phone screen lock (PIN/pattern/password) fallback across API 24–36, re-locks after 1 minute in the background, and hides the app switcher preview. Stored in device-local preferences (never in SQLite backups).

@@ -14,11 +14,14 @@ import {
   type ProductDetail,
 } from "../../ipc/inventory";
 import { ProductFormModal, type ProductFormData } from "./ProductFormModal";
+import { QuickPriceModal } from "../../components/QuickPriceModal";
+import { useI18n } from "../../i18n";
+import { formatQty, formatQtyForInput, parseKgToGrams, parsePieceQty } from "../../utils/units";
 
-type ActiveModal = "opening" | "adjust" | "damaged" | "edit" | "delete" | null;
+type ActiveModal = "opening" | "adjust" | "damaged" | "price" | "edit" | "delete" | null;
 
-function movementLabel(t: string): string {
-  switch (t) {
+function movementLabel(kind: string): string {
+  switch (kind) {
     case "opening": return "Starting stock";
     case "stock_in": return "Stock in";
     case "sale": return "Sale";
@@ -26,7 +29,7 @@ function movementLabel(t: string): string {
     case "adjustment_out": return "Adjustment (−)";
     case "damaged_lost": return "Damaged / lost";
     case "reversal": return "Void reversal";
-    default: return t;
+    default: return kind;
   }
 }
 
@@ -70,7 +73,10 @@ export function ProductDetailScreen({
   const [adjCounted, setAdjCounted] = useState("");
   const [adjUnitCost, setAdjUnitCost] = useState("");
   const [adjReason, setAdjReason] = useState("");
+  const { t } = useI18n();
+  const [dmgMode, setDmgMode] = useState<"lost" | "actual">("lost");
   const [dmgQty, setDmgQty] = useState("1");
+  const [dmgActual, setDmgActual] = useState("");
   const [dmgReason, setDmgReason] = useState("");
 
   const load = useCallback(async () => {
@@ -93,14 +99,15 @@ export function ProductDetailScreen({
   const handleOpening = async (e: FormEvent) => {
     e.preventDefault();
     setModalError("");
-    const qty = Number.parseInt(openQty.trim(), 10);
+    const isKilo = detail?.product.sellMode === "kilo";
+    const qty = isKilo ? parseKgToGrams(openQty) : parsePieceQty(openQty);
     const totalCost = parseMoneyToCentavos(openCost);
-    if (Number.isNaN(qty) || qty < 0) {
-      setModalError("Enter a whole number 0 or higher.");
+    if (qty === null || qty < 0) {
+      setModalError(isKilo ? t("Enter a valid weight in kg (0 or higher).") : t("Enter a whole number 0 or higher."));
       return;
     }
     if (totalCost === null || totalCost < 0) {
-      setModalError("Enter a valid total cost (e.g. 600).");
+      setModalError(t("Enter a valid total cost (e.g. 600)."));
       return;
     }
     await runLocked(async () => {
@@ -122,16 +129,17 @@ export function ProductDetailScreen({
   const handleAdjust = async (e: FormEvent) => {
     e.preventDefault();
     setModalError("");
-    const counted = Number.parseInt(adjCounted.trim(), 10);
-    if (Number.isNaN(counted) || counted < 0) {
-      setModalError("Enter the actual counted quantity (0 or higher).");
+    const isKilo = detail?.product.sellMode === "kilo";
+    const counted = isKilo ? parseKgToGrams(adjCounted) : parsePieceQty(adjCounted);
+    if (counted === null || counted < 0) {
+      setModalError(isKilo ? t("Enter the actual weighed kg (0 or higher).") : t("Enter the actual counted quantity (0 or higher)."));
       return;
     }
     let unitCost: number | null = null;
     if (adjUnitCost.trim() !== "") {
       const parsed = parseMoneyToCentavos(adjUnitCost);
       if (parsed === null || parsed < 0) {
-        setModalError("Enter a valid unit cost.");
+        setModalError(t("Enter a valid unit cost."));
         return;
       }
       unitCost = parsed;
@@ -156,10 +164,28 @@ export function ProductDetailScreen({
   const handleDamaged = async (e: FormEvent) => {
     e.preventDefault();
     setModalError("");
-    const qty = Number.parseInt(dmgQty.trim(), 10);
-    if (Number.isNaN(qty) || qty <= 0) {
-      setModalError("Enter how many pieces were damaged or lost.");
-      return;
+    const isKilo = detail?.product.sellMode === "kilo";
+    let qty = 0;
+    let actualQty: number | undefined = undefined;
+    if (dmgMode === "actual") {
+      const parsedActual = isKilo ? parseKgToGrams(dmgActual) : parsePieceQty(dmgActual);
+      if (parsedActual === null || parsedActual < 0) {
+        setModalError(isKilo ? t("Enter a valid actual weight in kg (0 or higher).") : t("Enter a valid actual count (0 or higher)."));
+        return;
+      }
+      if (detail && parsedActual >= detail.product.stockQty) {
+        setModalError(t("Actual amount must be less than current stock to record a loss."));
+        return;
+      }
+      actualQty = parsedActual;
+      qty = detail ? detail.product.stockQty - parsedActual : 0;
+    } else {
+      const parsedLost = isKilo ? parseKgToGrams(dmgQty) : parsePieceQty(dmgQty);
+      if (parsedLost === null || parsedLost <= 0) {
+        setModalError(isKilo ? t("Enter a lost weight greater than 0 kg.") : t("Enter how many pieces were damaged or lost."));
+        return;
+      }
+      qty = parsedLost;
     }
     await runLocked(async () => {
     try {
@@ -167,6 +193,7 @@ export function ProductDetailScreen({
         businessId,
         productId,
         qty,
+        actualQty,
         reason: dmgReason,
       });
       setDetail(next);
@@ -208,12 +235,12 @@ export function ProductDetailScreen({
   };
 
   if (loading) {
-    return <div className="screen-pad muted">Loading product...</div>;
+    return <div className="screen-pad muted">{t("Loading product...")}</div>;
   }
   if (!detail) {
     return (
       <div className="screen-pad">
-        <ErrorBanner message={error || "Product not found."} />
+        <ErrorBanner message={error || t("Product not found.")} />
       </div>
     );
   }
@@ -225,13 +252,13 @@ export function ProductDetailScreen({
       <ErrorBanner message={error} />
 
       <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 4 }}>{p.name}</div>
-      {p.archivedAt ? <Note>This product is archived.</Note> : null}
+      {p.archivedAt ? <Note>{t("This product is archived.")}</Note> : null}
 
       {!p.openingDone && !p.archivedAt ? (
         <div style={{ marginTop: 10 }}>
           <Note>
-            Starting stock has not been set yet. Enter your current stock count and total cost once
-            so low-stock warnings and profit (tubo) stay accurate.
+            
+            {t("Starting stock has not been set yet. Enter your current stock count and total cost once so low-stock warnings and profit (tubo) stay accurate.")}
           </Note>
           <button
             type="button"
@@ -243,23 +270,24 @@ export function ProductDetailScreen({
               setModal("opening");
             }}
           >
-            Set starting stock
+            
+            {t("Set starting stock")}
           </button>
         </div>
       ) : null}
 
-      <SectionLabel>Stock &amp; pricing</SectionLabel>
+      <SectionLabel>{t("Stock & pricing")}</SectionLabel>
       <div className="card">
-        <KV k="Selling price" v={formatCentavos(p.defaultPriceCentavos, currency)} strong />
-        <KV k="Stock on hand" v={String(p.stockQty) + " " + (p.unit || "pcs")} strong />
-        <KV k="Average unit cost" v={formatCentavos(p.avgCostCentavos, currency)} />
-        <KV k="Stock value (at cost)" v={formatCentavos(p.stockValueCentavos, currency)} />
-        {p.categoryName ? <KV k="Category" v={p.categoryName} /> : null}
-        {p.sku ? <KV k="SKU" v={p.sku} /> : null}
+        <KV k={t("Selling price")} v={formatCentavos(p.defaultPriceCentavos, currency) + (p.sellMode === "kilo" ? "/kg" : "")} strong />
+        <KV k={t("Stock on hand")} v={formatQty(p.stockQty, p.sellMode ?? "piece", p.unit)} strong />
+        <KV k={p.sellMode === "kilo" ? t("Average cost / kg") : t("Average unit cost")} v={formatCentavos(p.avgCostCentavos, currency) + (p.sellMode === "kilo" ? "/kg" : "")} />
+        <KV k={t("Stock value (at cost)")} v={formatCentavos(p.stockValueCentavos, currency)} />
+        {p.categoryName ? <KV k={t("Category")} v={p.categoryName} /> : null}
+        {p.sku ? <KV k={t("SKU")} v={p.sku} /> : null}
         {p.lowStockThreshold !== null ? (
-          <KV k="Low-stock warning" v={String(p.lowStockThreshold) + " pcs"} />
+          <KV k={t("Low-stock warning")} v={formatQty(p.lowStockThreshold, p.sellMode ?? "piece", p.unit)} />
         ) : null}
-        {p.notes ? <KV k="Notes" v={p.notes} /> : null}
+        {p.notes ? <KV k={t("Notes")} v={p.notes} /> : null}
       </div>
 
       {!p.archivedAt ? (
@@ -269,25 +297,36 @@ export function ProductDetailScreen({
             className="big-btn"
             onClick={() => {
               setModalError("");
-              setAdjCounted(String(p.stockQty));
-              setAdjUnitCost("");
-              setAdjReason("");
-              setModal("adjust");
+              setModal("price");
             }}
           >
-            Adjust stock (physical count)
+            {t("Change selling price")}
           </button>
           <button
             type="button"
             className="big-btn"
             onClick={() => {
               setModalError("");
-              setDmgQty("1");
+              setAdjCounted(formatQtyForInput(p.stockQty, p.sellMode ?? "piece"));
+              setAdjUnitCost("");
+              setAdjReason("");
+              setModal("adjust");
+            }}
+          >
+            
+            {t("Adjust stock (physical count)")}
+          </button>
+          <button
+            type="button"
+            className="big-btn"
+            onClick={() => {
+              setModalError("");
+              setDmgQty(p.sellMode === "kilo" ? "0.25" : "1"); setDmgActual(formatQtyForInput(p.stockQty, p.sellMode ?? "piece"));
               setDmgReason("");
               setModal("damaged");
             }}
           >
-            Record damaged or lost
+            {t("Spoilage / shrinkage / lost")}
           </button>
           <button
             type="button"
@@ -297,7 +336,8 @@ export function ProductDetailScreen({
               setModal("edit");
             }}
           >
-            Edit product
+            
+            {t("Edit product")}
           </button>
         </div>
       ) : null}
@@ -309,7 +349,7 @@ export function ProductDetailScreen({
           disabled={busy}
           onClick={() => void handleToggleArchive()}
         >
-          {p.archivedAt ? "Restore product" : "Archive product"}
+          {p.archivedAt ? t("Restore product") : t("Archive product")}
         </button>
       </div>
 
@@ -323,43 +363,45 @@ export function ProductDetailScreen({
             setModal("delete");
           }}
         >
-          Delete product
+          
+          {t("Delete product")}
         </button>
       </div>
 
       {modal === "delete" ? (
         <ModalSheet
-          title={"Delete " + p.name + "?"}
-          subtitle="The product will disappear from lists and pickers. Past sales and reports keep its name."
+          title={t("Delete {0}?", { "0": p.name })}
+          subtitle={t("The product will disappear from lists and pickers. Past sales and reports keep its name.")}
           onClose={() => setModal(null)}
         >
           {p.stockQty > 0 ? (
             <Note>
-              This product still has {p.stockQty} in stock (value {formatCentavos(p.stockValueCentavos, currency)}).
-              Deleting it removes that stock from your inventory.
+              
+              {t("This product still has")} {formatQty(p.stockQty, p.sellMode ?? "piece", p.unit)}  {t("in stock (value")} {formatCentavos(p.stockValueCentavos, currency)}{t("). Deleting it removes that stock from your inventory.")}
             </Note>
           ) : null}
           <ErrorBanner message={deleteError} />
           <div className="row-actions">
             <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>
-              Cancel
+              
+              {t("Cancel")}
             </button>
             <button type="button" className="big-btn danger" onClick={() => void handleDelete()} disabled={busy}>
-              {busy ? "Deleting..." : "Delete product"}
+              {busy ? t("Deleting...") : t("Delete product")}
             </button>
           </div>
         </ModalSheet>
       ) : null}
 
-      <SectionLabel>Stock movement history ({detail.movements.length})</SectionLabel>
+      <SectionLabel>{t("Stock movement history (")}{detail.movements.length})</SectionLabel>
       {detail.movements.length === 0 ? (
-        <Note>No stock movements recorded yet.</Note>
+        <Note>{t("No stock movements recorded yet.")}</Note>
       ) : (
         <div className="card">
           {detail.movements.map((m) => (
             <div key={m.id} className="row-btn static">
               <div>
-                <div style={{ fontWeight: 600 }}>{movementLabel(m.movementType)}</div>
+                <div style={{ fontWeight: 600 }}>{t(movementLabel(m.movementType))}</div>
                 <div className="muted">
                   {m.localDate}
                   {m.note ? " · " + m.note : ""}
@@ -367,10 +409,10 @@ export function ProductDetailScreen({
               </div>
               <div style={{ textAlign: "right" }}>
                 <div style={{ fontWeight: 600 }}>
-                  {m.qtyDelta > 0 ? "+" + String(m.qtyDelta) : String(m.qtyDelta)} pcs
+                  {m.qtyDelta > 0 ? "+" : m.qtyDelta < 0 ? "−" : ""}{formatQty(Math.abs(m.qtyDelta), p.sellMode ?? "piece", p.unit)}
                 </div>
                 <div className="muted">
-                  {formatCentavos(m.valueDeltaCentavos, currency)} · {m.qtyAfter} left
+                  {formatCentavos(m.valueDeltaCentavos, currency)} · {formatQty(m.qtyAfter, p.sellMode ?? "piece", p.unit)}  {t("left")}
                 </div>
               </div>
             </div>
@@ -380,13 +422,14 @@ export function ProductDetailScreen({
 
       {modal === "opening" ? (
         <ModalSheet
-          title="Set starting stock"
-          subtitle="One-time starting count and total cost for this product."
+          title={t("Set starting stock")}
+          subtitle={t("One-time starting count and total cost for this product.")}
           onClose={() => setModal(null)}
         >
           <form onSubmit={(e) => void handleOpening(e)}>
             <label className="field-label">
-              Quantity on hand (whole pieces)
+              
+              {t("Quantity on hand (whole pieces)")}
               <input
                 className="field-input"
                 type="number"
@@ -400,7 +443,8 @@ export function ProductDetailScreen({
               />
             </label>
             <label className="field-label">
-              Total cost of this starting stock
+              
+              {t("Total cost of this starting stock")}
               <input
                 className="field-input"
                 type="number"
@@ -415,10 +459,11 @@ export function ProductDetailScreen({
             <ErrorBanner message={modalError} />
             <div className="row-actions">
               <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>
-                Cancel
+                
+                {t("Cancel")}
               </button>
               <button type="submit" className="big-btn primary" disabled={busy}>
-                {busy ? "Saving..." : "Save starting stock"}
+                {busy ? t("Saving...") : t("Save starting stock")}
               </button>
             </div>
           </form>
@@ -427,13 +472,14 @@ export function ProductDetailScreen({
 
       {modal === "adjust" ? (
         <ModalSheet
-          title="Adjust stock"
-          subtitle={"Current stock is " + String(p.stockQty) + ". Enter the actual counted quantity."}
+          title={t("Adjust stock")}
+          subtitle={t("Current stock is {0}. Enter the actual counted quantity.", { "0": formatQty(p.stockQty, p.sellMode ?? "piece", p.unit) })}
           onClose={() => setModal(null)}
         >
           <form onSubmit={(e) => void handleAdjust(e)}>
             <label className="field-label">
-              Actual counted quantity
+              
+              {t("Actual counted quantity")}
               <input
                 className="field-input"
                 type="number"
@@ -446,7 +492,8 @@ export function ProductDetailScreen({
               />
             </label>
             <label className="field-label">
-              Unit cost for added pieces (optional)
+              
+              {t("Unit cost for added pieces (optional)")}
               <input
                 className="field-input"
                 type="number"
@@ -454,27 +501,29 @@ export function ProductDetailScreen({
                 step="0.01"
                 inputMode="decimal"
                 value={adjUnitCost}
-                placeholder="Uses current average cost if blank"
+                placeholder={t("Uses current average cost if blank")}
                 onChange={(e) => setAdjUnitCost(e.target.value)}
               />
             </label>
             <label className="field-label">
-              Reason (required)
+              
+              {t("Reason (required)")}
               <input
                 className="field-input"
                 type="text"
                 value={adjReason}
-                placeholder="e.g. Physical count"
+                placeholder={t("e.g. Physical count")}
                 onChange={(e) => setAdjReason(e.target.value)}
               />
             </label>
             <ErrorBanner message={modalError} />
             <div className="row-actions">
               <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>
-                Cancel
+                
+                {t("Cancel")}
               </button>
               <button type="submit" className="big-btn primary" disabled={busy}>
-                {busy ? "Saving..." : "Save adjustment"}
+                {busy ? t("Saving...") : t("Save adjustment")}
               </button>
             </div>
           </form>
@@ -483,45 +532,104 @@ export function ProductDetailScreen({
 
       {modal === "damaged" ? (
         <ModalSheet
-          title="Record damaged or lost"
-          subtitle="Removes stock at its current average cost and logs it as a loss."
+          title={t("Spoilage / shrinkage / lost")}
+          subtitle={t("Current stock: {0} · Removes stock at average cost and counts as a loss.", { "0": formatQty(p.stockQty, p.sellMode ?? "piece") })}
           onClose={() => setModal(null)}
         >
           <form onSubmit={(e) => void handleDamaged(e)}>
+            <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+              <button
+                type="button"
+                className={`chip ${dmgMode === "lost" ? "active" : ""}`}
+                style={{ flex: 1 }}
+                onClick={() => setDmgMode("lost")}
+              >
+                {p.sellMode === "kilo" ? t("By lost weight") : t("By lost quantity")}
+              </button>
+              <button
+                type="button"
+                className={`chip ${dmgMode === "actual" ? "active" : ""}`}
+                style={{ flex: 1 }}
+                onClick={() => setDmgMode("actual")}
+              >
+                {p.sellMode === "kilo" ? t("By actual weighed amount") : t("By actual count")}
+              </button>
+            </div>
+            {dmgMode === "lost" ? (
+              <label className="field-label">
+                {p.sellMode === "kilo" ? t("Lost weight (kg)") : t("Lost quantity")}
+                <input
+                  className="field-input"
+                  type="text"
+                  inputMode={p.sellMode === "kilo" ? "decimal" : "numeric"}
+                  value={dmgQty}
+                  autoFocus
+                  onChange={(e) => setDmgQty(e.target.value)}
+                />
+              </label>
+            ) : (
+              <label className="field-label">
+                {p.sellMode === "kilo" ? t("Actual weight on hand (kg)") : t("Actual count on hand")}
+                <input
+                  className="field-input"
+                  type="text"
+                  inputMode={p.sellMode === "kilo" ? "decimal" : "numeric"}
+                  value={dmgActual}
+                  autoFocus
+                  onChange={(e) => setDmgActual(e.target.value)}
+                />
+              </label>
+            )}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+              {[
+                "Spoiled",
+                "Trimmed / bones",
+                "Dried out / weight loss",
+                "Counts differ",
+                "Damaged / broken",
+                "Lost / missing",
+              ].map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  className={`chip ${dmgReason === r ? "active" : ""}`}
+                  style={{ fontSize: 12, padding: "4px 10px" }}
+                  onClick={() => setDmgReason(r)}
+                >
+                  {t(r)}
+                </button>
+              ))}
+            </div>
             <label className="field-label">
-              Quantity damaged or lost
-              <input
-                className="field-input"
-                type="number"
-                min={1}
-                step={1}
-                inputMode="numeric"
-                value={dmgQty}
-                autoFocus
-                onChange={(e) => setDmgQty(e.target.value)}
-              />
-            </label>
-            <label className="field-label">
-              Reason (required)
+              {t("Reason")}
               <input
                 className="field-input"
                 type="text"
                 value={dmgReason}
-                placeholder="e.g. Broken bottle, expired"
+                placeholder={t("e.g. Spoiled, Trimmed / bones, Weight loss")}
                 onChange={(e) => setDmgReason(e.target.value)}
               />
             </label>
             <ErrorBanner message={modalError} />
             <div className="row-actions">
-              <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>
-                Cancel
-              </button>
-              <button type="submit" className="big-btn danger" disabled={busy}>
-                {busy ? "Saving..." : "Record loss"}
-              </button>
+              <button type="button" className="big-btn" onClick={() => setModal(null)} disabled={busy}>{t("Cancel")}</button>
+              <button type="submit" className="big-btn danger" disabled={busy}>{busy ? t("Saving...") : t("Record loss")}</button>
             </div>
           </form>
         </ModalSheet>
+      ) : null}
+
+      {modal === "price" ? (
+        <QuickPriceModal
+          businessId={businessId}
+          product={p}
+          currency={currency}
+          onClose={() => setModal(null)}
+          onSaved={() => {
+            setModal(null);
+            void load();
+          }}
+        />
       ) : null}
 
       {modal === "edit" ? (

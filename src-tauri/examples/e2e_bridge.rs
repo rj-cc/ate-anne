@@ -94,6 +94,30 @@ fn dispatch(db: &Database, cmd: &str, args: Value) -> AppResult<Value> {
                 .map_err(|e| AppError::Validation(e.to_string()))?;
             json!(db.with_conn(|c| inventory::adjust_stock(c, input))?)
         }
+        "update_product_price" => {
+            let business_id = args["businessId"]
+                .as_i64()
+                .ok_or_else(|| AppError::Validation("Missing businessId".to_string()))?;
+            let product_id = args["productId"]
+                .as_i64()
+                .ok_or_else(|| AppError::Validation("Missing productId".to_string()))?;
+            let default_price_centavos = args["defaultPriceCentavos"]
+                .as_i64()
+                .ok_or_else(|| AppError::Validation("Missing defaultPriceCentavos".to_string()))?;
+            json!(db.with_conn(|c| {
+                inventory::update_product_price(c, business_id, product_id, default_price_centavos)
+            })?)
+        }
+        "get_app_language" => {
+            json!(db.with_conn(|c| business::get_app_language(c))?)
+        }
+        "set_app_language" => {
+            let language = args["language"]
+                .as_str()
+                .ok_or_else(|| AppError::Validation("Missing language".to_string()))?
+                .to_string();
+            json!(db.with_conn(|c| business::set_app_language(c, &language))?)
+        }
         "record_damaged_lost" => {
             let input: inventory::DamagedLostInput = serde_json::from_value(args["input"].clone())
                 .map_err(|e| AppError::Validation(e.to_string()))?;

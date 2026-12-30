@@ -21,6 +21,7 @@ fn multi_line_stock_in_shipping_allocation_and_void() {
                     name: "Kanto Mart".into(),
                     currency: None,
                     low_stock_default: None,
+                    low_stock_kilo_default: None,
                     receipt_footer: None,
                 },
             )
@@ -54,6 +55,7 @@ fn multi_line_stock_in_shipping_allocation_and_void() {
                     sku: None,
                     category_name: None,
                     unit: None,
+                    sell_mode: None,
                     low_stock_threshold: None,
                     notes: None,
                 },
@@ -71,6 +73,7 @@ fn multi_line_stock_in_shipping_allocation_and_void() {
                     sku: None,
                     category_name: None,
                     unit: None,
+                    sell_mode: None,
                     low_stock_threshold: None,
                     notes: None,
                 },
@@ -177,6 +180,7 @@ fn transfer_with_fee_expenses_and_owner_money() {
                     name: "Shop".into(),
                     currency: None,
                     low_stock_default: None,
+                    low_stock_kilo_default: None,
                     receipt_footer: None,
                 },
             )

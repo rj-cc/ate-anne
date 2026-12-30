@@ -38,6 +38,7 @@ fn make_biz(conn: &mut Connection, name: &str) -> (i64, i64, i64, i64) {
             name: name.into(),
             currency: None,
             low_stock_default: None,
+            low_stock_kilo_default: None,
             receipt_footer: None,
         },
     )
@@ -63,27 +64,31 @@ fn migration_0003_upgrades_v1_1_with_safety_backup_and_backfill() {
     let db_path = dir.path().join("ate-anne.sqlite");
 
     {
-        let mut conn = Connection::open(&db_path).unwrap();
+        let conn = Connection::open(&db_path).unwrap();
         conn.execute_batch(include_str!("../migrations/0001_init.sql"))
             .unwrap();
         conn.execute_batch(include_str!("../migrations/0002_v1_1.sql"))
             .unwrap();
         conn.execute_batch("PRAGMA user_version = 2;").unwrap();
-        let (biz, cash, _, _) = make_biz(&mut conn, "Legacy Store");
-        let prod = create_product(
-            &mut conn,
-            CreateProductInput {
-                business_id: biz,
-                name: "Rice".into(),
-                default_price_centavos: 5500,
-                sku: Some("RICE-1".into()),
-                category_name: Some("Staples".into()),
-                unit: None,
-                low_stock_threshold: Some(2),
-                notes: None,
-            },
-        )
-        .unwrap();
+        conn.execute(
+            "INSERT INTO businesses (name, status, created_at) VALUES ('Legacy Store', 'active', '2026-02-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        let biz = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO business_settings (business_id, currency, low_stock_default, receipt_footer) VALUES (?1, 'PHP', 0, '')",
+            params![biz],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO accounts (business_id, name, kind, balance_centavos, sort_order) VALUES (?1, 'Cash', 'cash', 0, 1)",
+            params![biz],
+        ).unwrap();
+        let cash = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO products (business_id, name, default_price_centavos, sku, low_stock_threshold) VALUES (?1, 'Rice', 5500, 'RICE-1', 2)",
+            params![biz],
+        ).unwrap();
+        let prod = conn.last_insert_rowid();
         conn.execute(
             "INSERT INTO sales (business_id, receipt_no, local_date, occurred_at, customer_name, subtotal_centavos, discount_centavos, total_centavos, change_centavos, is_credit, status)
              VALUES (?1, 1, '2026-02-10', '2026-02-10T10:00:00Z', 'Juan', 5500, 0, 5500, 0, 1, 'posted')",
@@ -114,7 +119,7 @@ fn migration_0003_upgrades_v1_1_with_safety_backup_and_backfill() {
         .filter(|e| {
             e.file_name()
                 .to_string_lossy()
-                .starts_with("pre-upgrade-v2-to-v3")
+                .starts_with("pre-upgrade-v2-to-v4")
         })
         .collect();
     assert_eq!(safety_files.len(), 1, "expected pre-upgrade safety copy");
@@ -158,7 +163,7 @@ fn restore_v1_0_and_v1_1_backups_including_negative_balance() {
     .unwrap();
 
     let bkp = backup::create_backup(&db).unwrap();
-    assert_eq!(CURRENT_SCHEMA_VERSION, 3);
+    assert_eq!(CURRENT_SCHEMA_VERSION, 4);
     // Zero out cash then restore the backup containing -50000 balance
     db.with_conn(|c| {
         c.execute(
@@ -190,6 +195,7 @@ fn funds_check_enforced_across_outflows_and_void_warns_only() {
                 sku: None,
                 category_name: None,
                 unit: None,
+                sell_mode: None,
                 low_stock_threshold: Some(2),
                 notes: None,
             },
@@ -319,6 +325,8 @@ fn funds_check_enforced_across_outflows_and_void_warns_only() {
                         product_id: p.id,
                         qty: 1,
                         unit_price_centavos: 1500,
+                        line_total_centavos: None,
+                        entered_by_amount: None,
                     }],
                     discount_centavos: Some(0),
                     payments: vec![NewSalePaymentInput {
@@ -345,6 +353,8 @@ fn funds_check_enforced_across_outflows_and_void_warns_only() {
                     product_id: p.id,
                     qty: 3,
                     unit_price_centavos: 1500,
+                    line_total_centavos: None,
+                    entered_by_amount: None,
                 }],
                 discount_centavos: Some(0),
                 payments: vec![NewSalePaymentInput {
@@ -418,6 +428,7 @@ fn batch_product_setup_and_import_export_flows() {
                         sku: Some("SKU-1".into()),
                         category_name: Some("Snacks".into()),
                         unit: None,
+                        sell_mode: None,
                         default_price_centavos: 2000,
                         qty: Some(10),
                         total_cost_centavos: Some(10000),
@@ -429,6 +440,7 @@ fn batch_product_setup_and_import_export_flows() {
                         sku: None,
                         category_name: None,
                         unit: None,
+                        sell_mode: None,
                         default_price_centavos: 100000,
                         qty: Some(1),
                         total_cost_centavos: Some(90000),
@@ -461,6 +473,7 @@ fn batch_product_setup_and_import_export_flows() {
                         sku: Some("CH-1".into()),
                         category_name: Some("Snacks".into()),
                         unit: None,
+                        sell_mode: None,
                         default_price_centavos: 2500,
                         qty: Some(12),
                         total_cost_centavos: Some(18000),
@@ -472,6 +485,7 @@ fn batch_product_setup_and_import_export_flows() {
                         sku: None,
                         category_name: Some("Drinks".into()),
                         unit: None,
+                        sell_mode: None,
                         default_price_centavos: 3000,
                         qty: Some(8),
                         total_cost_centavos: Some(16000),
@@ -491,6 +505,7 @@ fn batch_product_setup_and_import_export_flows() {
                 sku: None,
                 category_name: None,
                 unit: None,
+                sell_mode: None,
                 low_stock_threshold: None,
                 notes: None,
             },
@@ -504,6 +519,7 @@ fn batch_product_setup_and_import_export_flows() {
                 sku: None,
                 category_name: None,
                 unit: None,
+                sell_mode: None,
                 low_stock_threshold: None,
                 notes: None,
             },
@@ -564,6 +580,7 @@ fn batch_product_setup_and_import_export_flows() {
             sku: p.sku.clone(),
             category_name: p.category_name.clone(),
             unit: p.unit.clone(),
+            sell_mode: p.sell_mode.clone(),
             low_stock_threshold: p.low_stock_threshold,
             notes: p.notes.clone(),
             stock_qty: p.stock_qty,
@@ -610,6 +627,7 @@ fn corrections_preview_save_reports_and_edge_cases() {
                 sku: None,
                 category_name: None,
                 unit: None,
+                sell_mode: None,
                 low_stock_threshold: Some(2),
                 notes: None,
             },
@@ -640,6 +658,8 @@ fn corrections_preview_save_reports_and_edge_cases() {
                     product_id: p.id,
                     qty: 2,
                     unit_price_centavos: 5000,
+                    line_total_centavos: None,
+                    entered_by_amount: None,
                 }],
                 discount_centavos: Some(0),
                 payments: vec![NewSalePaymentInput {
@@ -676,6 +696,8 @@ fn corrections_preview_save_reports_and_edge_cases() {
                 product_id: p.id,
                 qty: 3,
                 unit_price_centavos: 5000,
+                line_total_centavos: None,
+                entered_by_amount: None,
             }],
             discount_centavos: Some(0),
             payments: vec![NewSalePaymentInput {
@@ -815,6 +837,8 @@ fn corrections_preview_save_reports_and_edge_cases() {
                     product_id: p.id,
                     qty: 9,
                     unit_price_centavos: 5000,
+                    line_total_centavos: None,
+                    entered_by_amount: None,
                 }],
                 discount_centavos: Some(0),
                 payments: vec![NewSalePaymentInput {
@@ -1035,6 +1059,7 @@ fn noop_corrections_produce_zero_balance_and_stock_changes_for_all_types() {
                 sku: None,
                 category_name: None,
                 unit: None,
+                sell_mode: None,
                 low_stock_threshold: Some(2),
                 notes: None,
             },
@@ -1081,6 +1106,8 @@ fn noop_corrections_produce_zero_balance_and_stock_changes_for_all_types() {
                 product_id: p.id,
                 qty: 2,
                 unit_price_centavos: 12000,
+                line_total_centavos: None,
+                entered_by_amount: None,
             }],
             discount_centavos: Some(1000),
             payments: vec![
@@ -1130,6 +1157,8 @@ fn noop_corrections_produce_zero_balance_and_stock_changes_for_all_types() {
                     product_id: p.id,
                     qty: 1,
                     unit_price_centavos: 12000,
+                    line_total_centavos: None,
+                    entered_by_amount: None,
                 }],
                 discount_centavos: Some(0),
                 payments: vec![NewSalePaymentInput {

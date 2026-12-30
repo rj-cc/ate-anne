@@ -1,3 +1,4 @@
+import { LanguageSwitch, useI18n } from "../../i18n";
 import { useEffect, useState } from "react";
 import mascotMain from "../../assets/mascot-main.png";
 import { BrandLogo } from "../../components/BrandLogo";
@@ -29,6 +30,7 @@ export function MoreScreen({
   onOpenBackup: () => void;
 }) {
   const [releaseNote, setReleaseNote] = useState("");
+  const { t } = useI18n();
   const [lockStatus, setLockStatus] = useState<AppLockStatus | null>(null);
   const [lockBusy, setLockBusy] = useState(false);
   const [lockMsg, setLockMsg] = useState("");
@@ -53,14 +55,14 @@ export function MoreScreen({
         auth = await authenticateDeviceCredential();
       }
       if (!auth.authenticated) {
-        setLockMsg(auth.errorMessage || "Verification cancelled.");
+        setLockMsg(auth.errorMessage || t("Verification cancelled."));
         return;
       }
       const updated = await setLockEnabled(next);
       setLockStatus(updated);
-      setLockMsg(updated.enabled ? "Fingerprint lock turned on." : "Fingerprint lock turned off.");
+      setLockMsg(updated.enabled ? t("Fingerprint lock turned on.") : t("Fingerprint lock turned off."));
     } catch (e) {
-      setLockMsg(typeof e === "string" ? e : "Could not change fingerprint lock.");
+      setLockMsg(typeof e === "string" ? e : t("Could not change fingerprint lock."));
     } finally {
       setLockBusy(false);
     }
@@ -70,74 +72,78 @@ export function MoreScreen({
     try {
       const res = await invokeCommand<{ opened: boolean; url: string }>("open_releases_page");
       if (!res.opened) {
-        setReleaseNote("Could not open a browser. Visit " + RELEASES_URL + " in your browser.");
+        setReleaseNote(t("Could not open a browser. Visit {0} in your browser.", { "0": RELEASES_URL }));
       }
     } catch {
-      setReleaseNote("Could not open a browser. Visit " + RELEASES_URL + " in your browser.");
+      setReleaseNote(t("Could not open a browser. Visit {0} in your browser.", { "0": RELEASES_URL }));
     }
   };
 
   return (
     <div className="screen-pad" style={{ paddingBottom: 96 }}>
-      <SectionLabel>Operations</SectionLabel>
+      <div className="card" style={{ padding: 12, display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+        <span style={{ fontWeight: 600 }}>{t("Language")}</span>
+        <LanguageSwitch compact />
+      </div>
+      <SectionLabel>{t("Operations")}</SectionLabel>
       <div className="card">
         <button type="button" className="row-btn" onClick={onOpenProducts}>
           <span>
-            Products &amp; inventory
-            <div className="muted">Add, edit, starting stock, adjustments</div>
+            {t("Products & inventory")}
+            <div className="muted">{t("Add, edit, starting stock, adjustments")}</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
         <button type="button" className="row-btn" onClick={onOpenStockIn}>
           <span>
-            Stock in (buy inventory)
-            <div className="muted">Multi-product buy with shipping split</div>
+            {t("Stock in (buy inventory)")}
+            <div className="muted">{t("Multi-product buy with shipping split")}</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
         <button type="button" className="row-btn" onClick={onOpenCashBank}>
           <span>
-            Cash and Bank
-            <div className="muted">Balances, transfers, adjust balance, history</div>
+            {t("Cash and Bank")}
+            <div className="muted">{t("Balances, transfers, adjust balance, history")}</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
         <button type="button" className="row-btn" onClick={onOpenExpenses}>
           <span>
-            Business expenses
-            <div className="muted">Supplies, packaging, shipping, transfer fees</div>
+            {t("Business expenses")}
+            <div className="muted">{t("Supplies, packaging, shipping, transfer fees")}</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
         <button type="button" className="row-btn" onClick={onOpenOwnerMoney}>
           <span>
-            Owner withdrawals &amp; contributions
-            <div className="muted">Personal draws kept apart from profit</div>
+            {t("Owner withdrawals & contributions")}
+            <div className="muted">{t("Personal draws kept apart from profit")}</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
       </div>
 
-      <SectionLabel>Business &amp; app</SectionLabel>
+      <SectionLabel>{t("Business & app")}</SectionLabel>
       <div className="card">
         <button type="button" className="row-btn" onClick={onOpenBusinesses}>
           <span>
-            Business management
-            <div className="muted">Add, edit, archive, switch ({businessName})</div>
+            {t("Business management")}
+            <div className="muted">{t("Add, edit, archive, switch")} ({businessName})</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
         <button type="button" className="row-btn" onClick={onOpenSettings}>
           <span>
-            Business Settings
-            <div className="muted">Theme, currency, receipt footer, about</div>
+            {t("Business Settings")}
+            <div className="muted">{t("Theme, currency, receipt footer, about")}</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
         <button type="button" className="row-btn" onClick={onOpenBackup}>
           <span>
-            Backup and integrity
-            <div className="muted">Save database copy, restore, integrity check</div>
+            {t("Backup and integrity")}
+            <div className="muted">{t("Save database copy, restore, integrity check")}</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
@@ -145,13 +151,14 @@ export function MoreScreen({
 
       {lockStatus && (lockStatus.available || lockStatus.enabled) ? (
         <>
-          <SectionLabel>Privacy</SectionLabel>
+          <SectionLabel>{t("Privacy")}</SectionLabel>
           <div className="card" style={{ padding: 14 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
               <div>
-                <div style={{ fontWeight: 700, fontSize: 15 }}>Fingerprint lock</div>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{t("Fingerprint lock")}</div>
                 <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                  Ask for your fingerprint (or phone screen lock) when opening Ate Anne or after 1 minute in the background.
+                  
+                  {t("Ask for your fingerprint (or phone screen lock) when opening Ate Anne or after 1 minute in the background.")}
                 </div>
               </div>
               <button
@@ -160,11 +167,12 @@ export function MoreScreen({
                 disabled={lockBusy}
                 onClick={() => void toggleLock()}
               >
-                {lockBusy ? "..." : lockStatus.enabled ? "On" : "Off"}
+                {lockBusy ? "..." : lockStatus.enabled ? t("On") : t("Off")}
               </button>
             </div>
             <div className="muted" style={{ fontSize: 11, marginTop: 8 }}>
-              Locks the app screen and hides the app switcher preview on this phone. It does not encrypt your database file.
+              
+              {t("Locks the app screen and hides the app switcher preview on this phone. It does not encrypt your database file.")}
             </div>
             {lockMsg ? <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{lockMsg}</div> : null}
           </div>
@@ -174,22 +182,22 @@ export function MoreScreen({
       <div style={{ display: "flex", alignItems: "center", gap: 14, margin: "22px 4px 0" }}>
         <img
           src={mascotMain}
-          alt="Ate Anne holding a price tag"
+          alt={t("Ate Anne holding a price tag")}
           style={{ width: 64, height: "auto", flex: "0 0 auto" }}
         />
         <div style={{ flex: 1 }}>
           <BrandLogo height={34} />
-          <div className="muted">Version 1.2.0 · Offline sales and inventory</div>
+          <div className="muted">{t("Version 1.3.0 ·")} {t("Offline sales and inventory")}</div>
           <button type="button" className="chip" style={{ marginTop: 8 }} onClick={() => void checkReleases()}>
-            Check for new releases
+            {t("Check for new releases")}
           </button>
           <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
-            Install the new APK over this app to keep your data. Don&apos;t uninstall first.
+            {t("Install the new APK over this app to keep your data. Don't uninstall first.")}
           </div>
           {releaseNote ? (
             <div className="muted" style={{ marginTop: 6, fontSize: 12, overflowWrap: "anywhere" }}>{releaseNote}</div>
           ) : null}
-          <div className="muted">Your records stay on this phone.</div>
+          <div className="muted">{t("Your records stay on this phone.")}</div>
         </div>
       </div>
     </div>

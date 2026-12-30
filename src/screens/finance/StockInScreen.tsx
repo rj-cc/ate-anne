@@ -7,12 +7,16 @@ import { extractInsufficientFunds, type InsufficientFundsDetails } from "../../i
 import { correctStockIn, type CorrectionResult } from "../../ipc/corrections";
 import { recordStockIn, type StockInDetail } from "../../ipc/finance";
 import { centavosToInput, createProduct, getInventoryOverview, parseMoneyToCentavos, type Product } from "../../ipc/inventory";
+import { useI18n } from "../../i18n";
+import { formatQtyForInput, parseKgToGrams, parsePieceQty, type SellMode } from "../../utils/units";
 
 interface DraftLine {
   key: string;
   productId: number;
   productNameFallback?: string;
+  sellModeFallback?: SellMode;
   qty: string;
+  costMode: "total" | "per_kg";
   totalCost: string;
 }
 
@@ -43,7 +47,9 @@ export function StockInScreen({
           key: "corr-" + String(l.id) + "-" + String(idx),
           productId: l.productId,
           productNameFallback: l.productName,
-          qty: String(l.qty),
+          sellModeFallback: l.sellMode ?? "piece",
+          qty: formatQtyForInput(l.qty, l.sellMode ?? "piece"),
+          costMode: "total" as const,
           totalCost: centavosToInput(l.lineAmountCentavos),
         }))
       : [],
@@ -76,7 +82,9 @@ export function StockInScreen({
   const [insufficient, setInsufficient] = useState<{ message: string; details: InsufficientFundsDetails } | null>(null);
   const [quickAddLineKey, setQuickAddLineKey] = useState<string | null>(null);
   const [quickName, setQuickName] = useState("");
+  const { t } = useI18n();
   const [quickPrice, setQuickPrice] = useState("");
+  
   const [quickErr, setQuickErr] = useState("");
   const [quickBusy, setQuickBusy] = useState(false);
 
@@ -91,7 +99,7 @@ export function StockInScreen({
     ) {
       list.push({
         id: correctingStockIn.accountId,
-        name: `${correctingStockIn.accountName} (archived)`,
+        name: `${correctingStockIn.accountName} ${t("(archived)")}`,
         archived: true,
       });
     }
@@ -103,7 +111,7 @@ export function StockInScreen({
       .then((ov) => {
         setProducts(ov.products);
         if (!isCorrection && ov.products.length > 0 && lines.length === 0) {
-          setLines([{ key: "line-1", productId: ov.products[0].id, qty: "1", totalCost: "" }]);
+          setLines([{ key: "line-1", productId: ov.products[0].id, qty: "1", costMode: "total" as const, totalCost: "" }]);
         }
       })
       .catch((err) => setError(extractErrorMessage(err)));
@@ -119,7 +127,7 @@ export function StockInScreen({
     clearPreview();
     setLines((prev) => [
       ...prev,
-      { key: "line-" + String(Date.now()) + "-" + String(prev.length), productId: products[0].id, qty: "1", totalCost: "" },
+      { key: "line-" + String(Date.now()) + "-" + String(prev.length), productId: products[0].id, qty: "1", costMode: "total" as const, totalCost: "" },
     ]);
   };
 
@@ -140,28 +148,31 @@ export function StockInScreen({
   const validateAndBuild = (overrideOpening?: boolean) => {
     setError("");
     if (lines.length === 0) {
-      setError("Add at least one product line.");
+      setError(t("Add at least one product line."));
       return null;
     }
     const parsedLines: { productId: number; qty: number; lineAmountCentavos: number }[] = [];
     for (const l of lines) {
-      const q = Number.parseInt(l.qty.trim(), 10);
-      const amt = parseMoneyToCentavos(l.totalCost);
-      if (Number.isNaN(q) || q <= 0) {
-        setError("Each line needs a quantity of at least 1.");
+      const prod = products.find((p) => p.id === l.productId);
+      const mode: SellMode = prod?.sellMode ?? l.sellModeFallback ?? "piece";
+      const q = mode === "kilo" ? parseKgToGrams(l.qty) : parsePieceQty(l.qty);
+      const rawAmt = parseMoneyToCentavos(l.totalCost);
+      if (q === null || q <= 0) {
+        setError(mode === "kilo" ? t("Each kilo line needs a weight greater than 0 kg.") : t("Each line needs a quantity of at least 1."));
         return null;
       }
-      if (amt === null || amt < 0) {
-        setError("Enter a valid cost for each product line.");
+      if (rawAmt === null || rawAmt < 0) {
+        setError(t("Enter a valid cost for each product line."));
         return null;
       }
+      const amt = mode === "kilo" && l.costMode === "per_kg" ? Math.round((rawAmt * q) / 1000) : rawAmt;
       parsedLines.push({ productId: l.productId, qty: q, lineAmountCentavos: amt });
     }
     let shipCentavos = 0;
     if (shipping.trim() !== "") {
       const parsedShip = parseMoneyToCentavos(shipping);
       if (parsedShip === null || parsedShip < 0) {
-        setError("Enter a valid shipping fee (0 or higher).");
+        setError(t("Enter a valid shipping fee (0 or higher)."));
         return null;
       }
       shipCentavos = parsedShip;
@@ -236,9 +247,9 @@ export function StockInScreen({
 
   const handleQuickAddProduct = async () => {
     setQuickErr("");
-    if (!quickName.trim()) { setQuickErr("Product name is required."); return; }
+    if (!quickName.trim()) { setQuickErr(t("Product name is required.")); return; }
     const priceCentavos = parseMoneyToCentavos(quickPrice);
-    if (priceCentavos === null || priceCentavos < 0) { setQuickErr("Enter a valid selling price."); return; }
+    if (priceCentavos === null || priceCentavos < 0) { setQuickErr(t("Enter a valid selling price.")); return; }
     setQuickBusy(true);
     try {
       const created = await createProduct({ businessId, name: quickName.trim(), defaultPriceCentavos: priceCentavos });
@@ -246,7 +257,7 @@ export function StockInScreen({
       if (quickAddLineKey && quickAddLineKey !== "__first__") {
         updateLine(quickAddLineKey, { productId: created.id });
       } else {
-        setLines((prev) => [...prev, { key: "line-" + String(Date.now()), productId: created.id, qty: "1", totalCost: "" }]);
+        setLines((prev) => [...prev, { key: "line-" + String(Date.now()), productId: created.id, qty: "1", costMode: "total" as const, totalCost: "" }]);
       }
       setQuickAddLineKey(null);
       setQuickName("");
@@ -271,64 +282,70 @@ export function StockInScreen({
             gap: 8,
           }}
         >
-          <strong>Correcting stock buy #{correctingStockIn.id}</strong>
+          <strong>{t("Correcting stock buy #")}{correctingStockIn.id}</strong>
           {onCancelCorrection ? (
             <button type="button" className="chip" onClick={onCancelCorrection}>
-              Cancel
+              
+              {t("Cancel")}
             </button>
           ) : null}
         </div>
       ) : (
         <Note>
-          Record one or more products bought together. The full total (including shipping) is deducted
-          once from the chosen account, and shipping is split across items by cost share.
+          
+          {t("Record one or more products bought together. The full total (including shipping) is deducted once from the chosen account, and shipping is split across items by cost share.")}
         </Note>
       )}
 
-      <SectionLabel>What kind of stock is this?</SectionLabel>
+      <SectionLabel>{t("What kind of stock is this?")}</SectionLabel>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button type="button" className={!isOpening ? "chip active" : "chip"} onClick={() => { clearPreview(); setIsOpening(false); }}>
-          New purchase (paid from an account)
+          
+          {t("New purchase (paid from an account)")}
         </button>
         <button type="button" className={isOpening ? "chip active" : "chip"} onClick={() => { clearPreview(); setIsOpening(true); }}>
-          Opening / initial stock (no payment)
+          
+          {t("Opening / initial stock (no payment)")}
         </button>
       </div>
       {isOpening ? (
         <Note>
-          Use this to enter stock your business already had, for example when you start using Ate Anne.
-          Stock and its cost are added, but no money is deducted from any account and it is not counted as spending.
+          
+          {t("Use this to enter stock your business already had, for example when you start using Ate Anne. Stock and its cost are added, but no money is deducted from any account and it is not counted as spending.")}
         </Note>
       ) : null}
       <ErrorBanner message={error} />
 
       {products.length === 0 && lines.length === 0 ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <Note>No products yet. Add your first product right here.</Note>
+          <Note>{t("No products yet. Add your first product right here.")}</Note>
           <button type="button" className="big-btn primary" onClick={() => setQuickAddLineKey("__first__")}>
-            + New product
+            
+            {t("+ New product")}
           </button>
         </div>
       ) : (
         <>
-          <SectionLabel>Products bought ({lines.length})</SectionLabel>
+          <SectionLabel>{t("Products bought (")}{lines.length})</SectionLabel>
           <div className="stack-12">
             {lines.map((l, idx) => {
               const hasActiveProd = products.some((p) => p.id === l.productId);
               return (
                 <div key={l.key} className="card" style={{ padding: 12 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <strong style={{ fontSize: 14 }}>Item #{idx + 1}</strong>
+                    <strong style={{ fontSize: 14 }}>{t("Item #")}{idx + 1}</strong>
                     {lines.length > 1 ? (
                       <button type="button" className="chip" onClick={() => removeLine(l.key)}>
-                        Remove
+                        
+                        {t("Remove")}
                       </button>
                     ) : null}
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
-                    <span className="muted" style={{ fontSize: 12 }}>Product</span>
+                    <span className="muted" style={{ fontSize: 12 }}>{t("Product")}</span>
                     <button type="button" className="chip" onClick={() => { setQuickErr(""); setQuickAddLineKey(l.key); }}>
-                      + New product
+                      
+                      {t("+ New product")}
                     </button>
                   </div>
                   <label className="field-label" style={{ marginTop: 4 }}>
@@ -339,54 +356,83 @@ export function StockInScreen({
                     >
                       {!hasActiveProd ? (
                         <option value={l.productId}>
-                          {l.productNameFallback ?? "Product"} (archived)
+                          {l.productNameFallback ?? t("Product")}  {t("(archived)")}
                         </option>
                       ) : null}
                       {products.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} (stock: {p.stockQty})
+                          {p.name}  {t("(stock:")} {p.stockQty})
                         </option>
                       ))}
                     </select>
                   </label>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                    <label className="field-label">
-                      Quantity
-                      <input
-                        className="field-input"
-                        type="number"
-                        min={1}
-                        step={1}
-                        inputMode="numeric"
-                        value={l.qty}
-                        onChange={(e) => updateLine(l.key, { qty: e.target.value })}
-                      />
-                    </label>
-                    <label className="field-label">
-                      Line total cost
-                      <input
-                        className="field-input"
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        inputMode="decimal"
-                        value={l.totalCost}
-                        placeholder="0"
-                        onChange={(e) => updateLine(l.key, { totalCost: e.target.value })}
-                      />
-                    </label>
-                  </div>
+                  {(() => {
+                    const prod = products.find((p) => p.id === l.productId);
+                    const isKilo = (prod?.sellMode ?? l.sellModeFallback ?? "piece") === "kilo";
+                    return (
+                      <>
+                        {isKilo ? (
+                          <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+                            <button
+                              type="button"
+                              className={`chip ${l.costMode === "total" ? "selected" : ""}`}
+                              style={{ fontSize: 12, padding: "4px 10px" }}
+                              onClick={() => updateLine(l.key, { costMode: "total" })}
+                            >
+                              {t("Total cost")}
+                            </button>
+                            <button
+                              type="button"
+                              className={`chip ${l.costMode === "per_kg" ? "selected" : ""}`}
+                              style={{ fontSize: 12, padding: "4px 10px" }}
+                              onClick={() => updateLine(l.key, { costMode: "per_kg" })}
+                            >
+                              {t("Cost per kg")}
+                            </button>
+                          </div>
+                        ) : null}
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 6 }}>
+                          <label className="field-label">
+                            {isKilo ? t("Quantity (kg)") : t("Quantity")}
+                            <input
+                              className="field-input"
+                              type="number"
+                              min={isKilo ? 0.001 : 1}
+                              step={isKilo ? "0.001" : 1}
+                              inputMode={isKilo ? "decimal" : "numeric"}
+                              value={l.qty}
+                              onChange={(e) => updateLine(l.key, { qty: e.target.value })}
+                            />
+                          </label>
+                          <label className="field-label">
+                            {isKilo && l.costMode === "per_kg" ? t("Cost per kg") : t("Line total cost")}
+                            <input
+                              className="field-input"
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              inputMode="decimal"
+                              value={l.totalCost}
+                              onChange={(e) => updateLine(l.key, { totalCost: e.target.value })}
+                            />
+                          </label>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               );
             })}
           </div>
 
           <button type="button" className="big-btn" style={{ marginTop: 10 }} onClick={addLine}>
-            + Add another product
+            
+            {t("+ Add another product")}
           </button>
 
           <label className="field-label">
-            Shipping fee (optional, split across items)
+            
+            {t("Shipping fee (optional, split across items)")}
             <input
               className="field-input"
               type="number"
@@ -401,7 +447,7 @@ export function StockInScreen({
 
           {!isOpening ? (
             <>
-              <SectionLabel>Paid from account</SectionLabel>
+              <SectionLabel>{t("Paid from account")}</SectionLabel>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {accountOptions.map((a) => (
                   <button
@@ -420,7 +466,8 @@ export function StockInScreen({
 
           {isCorrection ? (
             <label className="field-label">
-              Date
+              
+              {t("Date")}
               <input
                 type="date"
                 className="field-input"
@@ -431,34 +478,36 @@ export function StockInScreen({
           ) : null}
 
           <label className="field-label">
-            Supplier or note (optional)
+            
+            {t("Supplier or note (optional)")}
             <input
               className="field-input"
               type="text"
               value={supplierNote}
-              placeholder="e.g. Wholesale supplier"
+              placeholder={t("e.g. Wholesale supplier")}
               onChange={(e) => { clearPreview(); setSupplierNote(e.target.value); }}
             />
           </label>
 
           {isCorrection ? (
             <label className="field-label">
-              Reason for correction (optional)
+              
+              {t("Reason for correction (optional)")}
               <input
                 className="field-input"
                 type="text"
                 value={corrReason}
-                placeholder="e.g. Wrong shipping or supplier"
+                placeholder={t("e.g. Wrong shipping or supplier")}
                 onChange={(e) => setCorrReason(e.target.value)}
               />
             </label>
           ) : null}
 
-          <SectionLabel>Summary</SectionLabel>
+          <SectionLabel>{t("Summary")}</SectionLabel>
           <div className="card">
-            <KV k="Items subtotal" v={formatCentavos(linesTotal, currency)} />
-            <KV k="Shipping fee" v={formatCentavos(shippingCentavosPreview, currency)} />
-            <KV k={isOpening ? "Total cost added to stock (no payment)" : "Total deducted"} v={formatCentavos(grandTotal, currency)} strong />
+            <KV k={t("Items subtotal")} v={formatCentavos(linesTotal, currency)} />
+            <KV k={t("Shipping fee")} v={formatCentavos(shippingCentavosPreview, currency)} />
+            <KV k={isOpening ? t("Total cost added to stock (no payment)") : t("Total deducted")} v={formatCentavos(grandTotal, currency)} strong />
           </div>
 
           {isCorrection && corrPreview ? (
@@ -473,15 +522,16 @@ export function StockInScreen({
                 disabled={busy}
                 onClick={onCancelCorrection}
               >
-                Cancel
+                
+                {t("Cancel")}
               </button>
               <button type="submit" className="big-btn primary" disabled={busy}>
-                {busy ? (corrPreview ? "Saving..." : "Checking...") : corrPreview ? "Save correction" : "Preview changes"}
+                {busy ? (corrPreview ? t("Saving...") : t("Checking...")) : corrPreview ? t("Save correction") : t("Preview changes")}
               </button>
             </div>
           ) : (
             <button type="submit" className="big-btn primary" style={{ marginTop: 14 }} disabled={busy}>
-              {busy ? "Saving..." : (isOpening ? "Save opening stock · " : "Save Stock in · ") + formatCentavos(grandTotal, currency)}
+              {busy ? t("Saving...") : (isOpening ? t("Save opening stock") + " · " : t("Save Stock in") + " · ") + formatCentavos(grandTotal, currency)}
             </button>
           )}
         </>
@@ -489,26 +539,27 @@ export function StockInScreen({
 
       {quickAddLineKey ? (
         <ModalSheet
-          title="Quick add product"
-          subtitle="Create a product without losing this Stock in."
+          title={t("Quick add product")}
+          subtitle={t("Create a product without losing this Stock in.")}
           onClose={() => setQuickAddLineKey(null)}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
             <ErrorBanner message={quickErr} />
             <label className="field-label">
-              <span>Product name *</span>
+              <span>{t("Product name *")}</span>
               <input className="field-input" value={quickName} onChange={(e) => setQuickName(e.target.value)} autoFocus />
             </label>
             <label className="field-label">
-              <span>Selling price ({currency}) *</span>
+              <span>{t("Selling price (")}{currency}) *</span>
               <input className="field-input" inputMode="decimal" value={quickPrice} onChange={(e) => setQuickPrice(e.target.value)} placeholder="0.00" />
             </label>
             <div className="row-actions">
               <button type="button" className="big-btn" disabled={quickBusy} onClick={() => setQuickAddLineKey(null)}>
-                Cancel
+                
+                {t("Cancel")}
               </button>
               <button type="button" className="big-btn primary" disabled={quickBusy} onClick={() => void handleQuickAddProduct()}>
-                {quickBusy ? "Saving..." : "Add & select"}
+                {quickBusy ? t("Saving...") : t("Add & select")}
               </button>
             </div>
           </div>

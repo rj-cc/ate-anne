@@ -13,6 +13,7 @@ echo "==> Building Ate Anne v${VERSION} release artifacts..."
 cd "$ROOT_DIR"
 node scripts/check-ipc-contract.mjs
 node scripts/test-money-parsing.mjs
+node scripts/check-i18n.mjs
 pnpm build
 
 echo "==> Running Rust checks & tests..."

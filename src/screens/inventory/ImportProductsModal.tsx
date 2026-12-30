@@ -8,6 +8,7 @@ import {
   type ImportCandidate,
   type ProductImportPreview,
 } from "../../ipc/inventory";
+import { useI18n } from "../../i18n";
 
 export function ImportProductsModal({
   businessId,
@@ -22,6 +23,7 @@ export function ImportProductsModal({
   onClose: () => void;
   onImported: (importedCount: number, skippedCount: number) => void;
 }) {
+  const { t } = useI18n();
   const otherBusinesses = businesses.filter((b) => b.id !== businessId && !b.archivedAt);
   const [preview, setPreview] = useState<ProductImportPreview | null>(null);
   const [selectedBizIdx, setSelectedBizIdx] = useState(0);
@@ -71,7 +73,7 @@ export function ImportProductsModal({
   const confirmImport = async () => {
     setError("");
     if (selectedItems.length === 0) {
-      setError("Select at least one product to import.");
+      setError(t("Select at least one product to import."));
       return;
     }
     await runLocked(async () => {
@@ -91,8 +93,8 @@ export function ImportProductsModal({
 
   return (
     <ModalSheet
-      title="Import products"
-      subtitle="Copy products from another business, a backup file, or an exported product list."
+      title={t("Import products")}
+      subtitle={t("Copy products from another business, a backup file, or an exported product list.")}
       onClose={onClose}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
@@ -102,7 +104,7 @@ export function ImportProductsModal({
           <>
             {otherBusinesses.length > 0 ? (
               <div className="card" style={{ padding: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-                <div style={{ fontWeight: 700, fontSize: 13 }}>From another business on this phone</div>
+                <div style={{ fontWeight: 700, fontSize: 13 }}>{t("From another business on this phone")}</div>
                 {otherBusinesses.map((b) => (
                   <button
                     key={b.id}
@@ -111,7 +113,8 @@ export function ImportProductsModal({
                     disabled={busy}
                     onClick={() => void loadFromBusiness(b.id)}
                   >
-                    Copy from {b.name}
+                    
+                    {t("Copy from")} {b.name}
                   </button>
                 ))}
               </div>
@@ -122,7 +125,8 @@ export function ImportProductsModal({
               disabled={busy}
               onClick={() => void loadFromFile("list")}
             >
-              Pick product list file (.ateanne-products.json)
+              
+              {t("Pick product list file (.ateanne-products.json)")}
             </button>
             <button
               type="button"
@@ -130,15 +134,17 @@ export function ImportProductsModal({
               disabled={busy}
               onClick={() => void loadFromFile("backup")}
             >
-              Pick Ate Anne backup file (ate-anne-backup-*.sqlite)
+              
+              {t("Pick Ate Anne backup file (ate-anne-backup-*.sqlite)")}
             </button>
             <button type="button" className="big-btn" onClick={onClose}>
-              Cancel
+              
+              {t("Cancel")}
             </button>
           </>
         ) : (
           <>
-            <Note>Source: {preview.sourceLabel}</Note>
+            <Note>{t("Source:")} {preview.sourceLabel}</Note>
             {preview.businesses.length > 1 ? (
               <select
                 className="field-input"
@@ -155,7 +161,7 @@ export function ImportProductsModal({
               >
                 {preview.businesses.map((b, i) => (
                   <option key={b.businessId} value={i}>
-                    {b.businessName} ({b.products.length} products)
+                    {b.businessName} ({b.products.length}  {t("products)")}
                   </option>
                 ))}
               </select>
@@ -167,7 +173,7 @@ export function ImportProductsModal({
                 checked={includeStock}
                 onChange={(e) => setIncludeStock(e.target.checked)}
               />
-              <span>Also copy stock quantities (as opening stock, no money deducted)</span>
+              <span>{t("Also copy stock quantities (as opening stock, no money deducted)")}</span>
             </label>
 
             <div style={{ maxHeight: 240, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
@@ -195,8 +201,8 @@ export function ImportProductsModal({
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{it.name}</div>
                     <div className="muted" style={{ fontSize: 12 }}>
                       {formatCentavos(it.defaultPriceCentavos, currency)}
-                      {it.stockQty > 0 ? ` · Stock: ${it.stockQty}` : ""}
-                      {it.isDuplicate ? " · Already exists (skipped)" : ""}
+                      {it.stockQty > 0 ? t(" · Stock: {0}", { "0": it.stockQty }) : ""}
+                      {it.isDuplicate ? t(" · Already exists (skipped)") : ""}
                     </div>
                   </div>
                 </label>
@@ -205,10 +211,11 @@ export function ImportProductsModal({
 
             <div className="row-actions">
               <button type="button" className="big-btn" disabled={busy} onClick={() => setPreview(null)}>
-                Back
+                
+                {t("Back")}
               </button>
               <button type="button" className="big-btn primary" disabled={busy} onClick={() => void confirmImport()}>
-                {busy ? "Importing..." : `Import ${selectedItems.length} product${selectedItems.length === 1 ? "" : "s"}`}
+                {busy ? t("Importing...") : t(selectedItems.length === 1 ? "Import {0} product" : "Import {0} products", { "0": selectedItems.length })}
               </button>
             </div>
           </>

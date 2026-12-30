@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CorrectionPreviewBox } from "../../components/CorrectionPreviewBox";
 import { InsufficientFundsSheet } from "../../components/InsufficientFundsSheet";
+import { KiloSaleModal } from "../../components/KiloSaleModal";
+import { QuickPriceModal } from "../../components/QuickPriceModal";
+import { useI18n } from "../../i18n";
+import { computeKiloLineTotal, formatPriceWithUnit, formatQty, type SellMode } from "../../utils/units";
 import {
   ErrorBanner,
   KV,
@@ -30,9 +34,22 @@ import {
 export interface SaleDraftItem {
   productId: number;
   name: string;
+  sellMode?: SellMode;
+  enteredByAmount?: boolean;
+  lineTotalCentavos?: number;
   unitPriceCentavos: number;
   qty: number;
   maxStock: number;
+}
+
+function lineTotalOf(it: SaleDraftItem): number {
+  if (it.sellMode === "kilo") {
+    if (it.enteredByAmount && it.lineTotalCentavos !== undefined) {
+      return it.lineTotalCentavos;
+    }
+    return computeKiloLineTotal(it.qty, it.unitPriceCentavos);
+  }
+  return it.qty * it.unitPriceCentavos;
 }
 
 export interface SaleDraft {
@@ -78,7 +95,10 @@ export function NewSaleScreen({
   onCancelCorrection?: () => void;
   onAccountsChanged?: () => void;
 }) {
+  const { t } = useI18n();
   const isCorrection = Boolean(correctingSale);
+  const [kiloModalProd, setKiloModalProd] = useState<Product | null>(null);
+  const [quickPriceProd, setQuickPriceProd] = useState<Product | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [customers, setCustomers] = useState<string[]>([]);
@@ -104,6 +124,9 @@ export function NewSaleScreen({
       return correctingSale.items.map((it) => ({
         productId: it.productId,
         name: it.productName,
+        sellMode: it.sellMode ?? "piece",
+        enteredByAmount: Boolean(it.enteredByAmount),
+        lineTotalCentavos: it.lineTotalCentavos,
         unitPriceCentavos: it.unitPriceCentavos,
         qty: it.qty,
         maxStock: it.qty,
@@ -160,13 +183,13 @@ export function NewSaleScreen({
     if (correctingSale) {
       for (const p of correctingSale.payments) {
         if (!map.has(p.accountId)) {
-          map.set(p.accountId, { id: p.accountId, name: `${p.accountName} (archived)`, archived: true });
+          map.set(p.accountId, { id: p.accountId, name: `${p.accountName} ${t("(archived)")}`, archived: true });
         }
       }
       if (correctingSale.changeAccountId && !map.has(correctingSale.changeAccountId)) {
         map.set(correctingSale.changeAccountId, {
           id: correctingSale.changeAccountId,
-          name: `${correctingSale.changeAccountName ?? "Account"} (archived)`,
+          name: `${correctingSale.changeAccountName ?? t("Account")} ${t("(archived)")}`,
           archived: true,
         });
       }
@@ -300,6 +323,34 @@ export function NewSaleScreen({
     }
   }, [isCorrection, items, discountStr, isCredit, customerName, dueDate, note, localDate]);
 
+  const confirmKiloItem = (
+    p: Product,
+    res: { qtyGrams: number; unitPriceCentavos: number; lineTotalCentavos: number; enteredByAmount: boolean },
+  ) => {
+    setCorrPreview(null);
+    setError("");
+    setItems((prev) => {
+      const idx = prev.findIndex((i) => i.productId === p.id);
+      const nextItem: SaleDraftItem = {
+        productId: p.id,
+        name: p.name,
+        sellMode: "kilo",
+        enteredByAmount: res.enteredByAmount,
+        lineTotalCentavos: res.lineTotalCentavos,
+        unitPriceCentavos: res.unitPriceCentavos,
+        qty: res.qtyGrams,
+        maxStock: p.stockQty + (originalQtyByProduct.get(p.id) ?? 0),
+      };
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = nextItem;
+        return copy;
+      }
+      return [...prev, nextItem];
+    });
+    setKiloModalProd(null);
+  };
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
@@ -317,7 +368,7 @@ export function NewSaleScreen({
   const cartMap = useMemo(() => new Map(items.map((it) => [it.productId, it])), [items]);
 
   const subtotalCentavos = useMemo(
-    () => items.reduce((s, it) => s + it.qty * it.unitPriceCentavos, 0),
+    () => items.reduce((s, it) => s + lineTotalOf(it), 0),
     [items],
   );
 
@@ -333,7 +384,10 @@ export function NewSaleScreen({
     ? Math.min(parsedDiscount.value, subtotalCentavos)
     : 0;
   const totalCentavos = Math.max(0, subtotalCentavos - discountCentavos);
-  const totalQty = useMemo(() => items.reduce((s, it) => s + it.qty, 0), [items]);
+  const totalQty = useMemo(
+    () => (items.some((it) => it.sellMode === "kilo") ? items.length : items.reduce((s, it) => s + it.qty, 0)),
+    [items],
+  );
 
   // Exact-paid auto-follow: if the sale is exact-paid on a single account, keep cashGivenStr synced with totalCentavos
   useEffect(() => {
@@ -351,6 +405,10 @@ export function NewSaleScreen({
     clearPreview();
     const avail = p.stockQty + (originalQtyByProduct.get(p.id) ?? 0);
     if (avail <= 0) return;
+    if (p.sellMode === "kilo") {
+      setKiloModalProd({ ...p, stockQty: avail });
+      return;
+    }
     setItems((prev) => {
       const idx = prev.findIndex((i) => i.productId === p.id);
       if (idx >= 0) {
@@ -365,6 +423,7 @@ export function NewSaleScreen({
         {
           productId: p.id,
           name: p.name,
+          sellMode: "piece",
           unitPriceCentavos: p.defaultPriceCentavos,
           qty: 1,
           maxStock: avail,
@@ -436,7 +495,7 @@ export function NewSaleScreen({
         if (!raw) continue;
         const amt = parseMoneyToCentavos(raw);
         if (amt === null || amt < 0) {
-          return { valid: false, error: "Enter a valid amount for each split payment.", payments: [] };
+          return { valid: false, error: t("Enter a valid amount for each split payment."), payments: [] };
         }
         if (amt > 0) list.push({ accountId: sp.accountId, amountCentavos: amt });
       }
@@ -452,7 +511,7 @@ export function NewSaleScreen({
     }
     const amt = parseMoneyToCentavos(raw);
     if (amt === null || amt < 0) {
-      return { valid: false, error: "Enter a valid payment amount.", payments: [] };
+      return { valid: false, error: t("Enter a valid payment amount."), payments: [] };
     }
     if (amt === 0) return { valid: true, payments: [] };
     return {
@@ -490,28 +549,28 @@ export function NewSaleScreen({
   const validateAndBuildPayload = () => {
     setError("");
     if (items.length === 0) {
-      setError("Add at least one product first.");
+      setError(t("Add at least one product first."));
       return null;
     }
     if (!parsedDiscount.valid) {
-      setError("Enter a valid discount amount (0 or higher).");
+      setError(t("Enter a valid discount amount (0 or higher)."));
       return null;
     }
     if (parsedDiscount.value > subtotalCentavos) {
-      setError("Discount cannot be larger than the subtotal.");
+      setError(t("Discount cannot be larger than the subtotal."));
       return null;
     }
     if (!paymentCheck.valid) {
-      setError(paymentCheck.error ?? "Enter a valid payment amount.");
+      setError(paymentCheck.error ?? t("Enter a valid payment amount."));
       return null;
     }
     if (isCredit && !customerName.trim()) {
-      setError("Enter the customer name for a pending payment (utang) sale.");
+      setError(t("Enter the customer name for a pending payment (utang) sale."));
       return null;
     }
     if (!isCredit && paidTotalCentavos < totalCentavos) {
       setError(
-        `Payment (${formatCentavos(paidTotalCentavos, currency)}) is less than total (${formatCentavos(totalCentavos, currency)}).`,
+        t("Payment ({0}) is less than total ({1}).", { "0": formatCentavos(paidTotalCentavos, currency), "1": formatCentavos(totalCentavos, currency) }),
       );
       return null;
     }
@@ -525,6 +584,8 @@ export function NewSaleScreen({
         productId: i.productId,
         qty: i.qty,
         unitPriceCentavos: i.unitPriceCentavos,
+        lineTotalCentavos: i.sellMode === "kilo" ? lineTotalOf(i) : undefined,
+        enteredByAmount: i.sellMode === "kilo" ? Boolean(i.enteredByAmount) : false,
       })),
       discountCentavos: parsedDiscount.value,
       payments: computedPayments,
@@ -617,14 +678,16 @@ export function NewSaleScreen({
           }}
         >
           <div>
-            <strong>Correcting receipt #{correctingSale.receiptNo}</strong>
+            <strong>{t("Correcting receipt #")}{correctingSale.receiptNo}</strong>
             <div style={{ fontSize: 12 }}>
-              Tap tiles to add/adjust products, then open Checkout to preview &amp; save.
+              
+              {t("Tap tiles to add/adjust products, then open Checkout to preview & save.")}
             </div>
           </div>
           {onCancelCorrection ? (
             <button type="button" className="chip" onClick={onCancelCorrection}>
-              Cancel
+              
+              {t("Cancel")}
             </button>
           ) : null}
         </div>
@@ -645,29 +708,32 @@ export function NewSaleScreen({
         >
           <div>
             <div style={{ fontWeight: 700, fontSize: 14 }}>
-              Saved receipt #{lastSaved.receiptNo} · {formatCentavos(lastSaved.totalCentavos, currency)}
+              
+              {t("Saved receipt #")}{lastSaved.receiptNo} · {formatCentavos(lastSaved.totalCentavos, currency)}
               {lastSaved.changeCentavos > 0
-                ? ` · Change ${formatCentavos(lastSaved.changeCentavos, currency)}`
+                ? t(" · Change {0}", { "0": formatCentavos(lastSaved.changeCentavos, currency) })
                 : ""}
             </div>
-            <div className="muted" style={{ fontSize: 12 }}>Ready for next sale</div>
+            <div className="muted" style={{ fontSize: 12 }}>{t("Ready for next sale")}</div>
           </div>
           <div style={{ display: "flex", gap: 6 }}>
             <button
               type="button"
               className="chip"
               onClick={() =>
-                void shareReceiptText(`Receipt #${lastSaved.receiptNo}`, lastSaved.receiptText)
+                void shareReceiptText(t("Receipt #") + String(lastSaved.receiptNo), lastSaved.receiptText)
               }
             >
-              Share
+              
+              {t("Share")}
             </button>
             <button
               type="button"
               className="chip active"
               onClick={() => onSaved(lastSaved, true)}
             >
-              View
+              
+              {t("View")}
             </button>
           </div>
         </div>
@@ -678,7 +744,7 @@ export function NewSaleScreen({
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
         <input
           className="field-input"
-          placeholder="Search product or SKU..."
+          placeholder={t("Search product or SKU...")}
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
@@ -692,7 +758,8 @@ export function NewSaleScreen({
               className={categoryId === null ? "chip active" : "chip"}
               onClick={() => setCategoryId(null)}
             >
-              All
+              
+              {t("All")}
             </button>
             {categories.map((c) => (
               <button
@@ -709,9 +776,9 @@ export function NewSaleScreen({
       </div>
 
       {loading ? (
-        <div className="muted">Loading products...</div>
+        <div className="muted">{t("Loading products...")}</div>
       ) : visibleProducts.length === 0 ? (
-        <Note>No products match your search. Add products in Inventory first.</Note>
+        <Note>{t("No products match your search. Add products in Inventory first.")}</Note>
       ) : (
         <>
           <div className="pos-grid">
@@ -737,14 +804,18 @@ export function NewSaleScreen({
                     <button
                       type="button"
                       className="pos-qty-badge"
-                      aria-label={`Edit quantity for ${p.name}`}
+                      aria-label={t("Edit quantity for {0}", { "0": p.name })}
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (p.sellMode === "kilo") {
+                          setKiloModalProd({ ...p, stockQty: avail });
+                          return;
+                        }
                         setQtyEditItem(inCart);
                         setQtyEditStr(String(inCart.qty));
                       }}
                     >
-                      {inCart.qty}
+                      {p.sellMode === "kilo" ? formatQty(inCart.qty, "kilo") : inCart.qty}
                     </button>
                   ) : null}
                   <div className="pos-tile-name" style={{ paddingRight: inCart ? 28 : 0 }}>
@@ -752,10 +823,10 @@ export function NewSaleScreen({
                   </div>
                   <div>
                     <div className="pos-tile-price">
-                      {formatCentavos(p.defaultPriceCentavos, currency)}
+                      {formatCentavos(p.defaultPriceCentavos, currency)}{p.sellMode === "kilo" ? t("/kg") : ""}
                     </div>
                     <div className="pos-tile-stock">
-                      {out ? "Out of stock" : `Stock: ${avail}`}
+                      {out ? t("Out of stock") : `${t("Stock")}: ${formatQty(avail, p.sellMode ?? "piece", p.unit)}`}
                     </div>
                   </div>
                   {inCart ? (
@@ -767,7 +838,10 @@ export function NewSaleScreen({
                         type="button"
                         className="chip"
                         style={{ flex: 1, justifyContent: "center" }}
-                        onClick={() => adjustQty(p.id, -1)}
+                        onClick={() => {
+                          if (p.sellMode === "kilo") setKiloModalProd({ ...p, stockQty: avail });
+                          else adjustQty(p.id, -1);
+                        }}
                       >
                         −
                       </button>
@@ -776,7 +850,10 @@ export function NewSaleScreen({
                         className="chip"
                         style={{ flex: 1, justifyContent: "center" }}
                         disabled={inCart.qty >= avail}
-                        onClick={() => adjustQty(p.id, 1)}
+                        onClick={() => {
+                          if (p.sellMode === "kilo") setKiloModalProd({ ...p, stockQty: avail });
+                          else adjustQty(p.id, 1);
+                        }}
                       >
                         +
                       </button>
@@ -794,7 +871,8 @@ export function NewSaleScreen({
               style={{ marginTop: 12, width: "100%" }}
               onClick={() => setVisibleCount((c) => c + 40)}
             >
-              Show more ({filteredProducts.length - visibleCount} remaining)
+              
+              {t("Show more (")}{filteredProducts.length - visibleCount}  {t("remaining)")}
             </button>
           ) : null}
         </>
@@ -809,20 +887,20 @@ export function NewSaleScreen({
           onClick={openCheckout}
         >
           {items.length > 0
-            ? `${totalQty} item${totalQty === 1 ? "" : "s"} · ${formatCentavos(totalCentavos, currency)} — ${isCorrection ? "Review & preview correction" : "Checkout"}`
-            : "Tap products to start a sale"}
+            ? t(totalQty === 1 ? "{0} item · {2} — {3}" : "{0} items · {2} — {3}", { "0": totalQty, "2": formatCentavos(totalCentavos, currency), "3": isCorrection ? t("Review & preview correction") : t("Checkout") })
+            : t("Tap products to start a sale")}
         </button>
       </div>
 
       {qtyEditItem ? (
         <ModalSheet
           title={qtyEditItem.name}
-          subtitle={`Available stock: ${qtyEditItem.maxStock}`}
+          subtitle={t("Available stock: {0}", { "0": formatQty(qtyEditItem.maxStock, qtyEditItem.sellMode ?? "piece") })}
           onClose={() => setQtyEditItem(null)}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
             <label className="field-label">
-              <span>Quantity (0 removes item)</span>
+              <span>{t("Quantity (0 removes item)")}</span>
               <input
                 className="field-input"
                 inputMode="numeric"
@@ -833,7 +911,8 @@ export function NewSaleScreen({
             </label>
             <div className="row-actions">
               <button type="button" className="big-btn" onClick={() => setQtyEditItem(null)}>
-                Cancel
+                
+                {t("Cancel")}
               </button>
               <button
                 type="button"
@@ -844,7 +923,8 @@ export function NewSaleScreen({
                   setQtyEditItem(null);
                 }}
               >
-                Update qty
+                
+                {t("Update qty")}
               </button>
             </div>
           </div>
@@ -853,12 +933,12 @@ export function NewSaleScreen({
 
       {priceEditItem ? (
         <ModalSheet
-          title={`Edit price · ${priceEditItem.name}`}
+          title={t("Edit price · {0}", { "0": priceEditItem.name })}
           onClose={() => setPriceEditItem(null)}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
             <label className="field-label">
-              <span>Unit price ({currency})</span>
+              <span>{t("Unit price (")}{currency})</span>
               <input
                 className="field-input"
                 inputMode="decimal"
@@ -869,7 +949,8 @@ export function NewSaleScreen({
             </label>
             <div className="row-actions">
               <button type="button" className="big-btn" onClick={() => setPriceEditItem(null)}>
-                Cancel
+                
+                {t("Cancel")}
               </button>
               <button
                 type="button"
@@ -882,7 +963,8 @@ export function NewSaleScreen({
                   }
                 }}
               >
-                Update price
+                
+                {t("Update price")}
               </button>
             </div>
           </div>
@@ -891,8 +973,8 @@ export function NewSaleScreen({
 
       {checkoutOpen ? (
         <ModalSheet
-          title={isCorrection && correctingSale ? `Correct receipt #${correctingSale.receiptNo}` : "Checkout"}
-          subtitle={`${totalQty} item${totalQty === 1 ? "" : "s"} · Total ${formatCentavos(totalCentavos, currency)}`}
+          title={isCorrection && correctingSale ? t("Correct receipt #{0}", { "0": correctingSale.receiptNo }) : t("Checkout")}
+          subtitle={t(totalQty === 1 ? "{0} item · Total {2}" : "{0} items · Total {2}", { "0": totalQty, "2": formatCentavos(totalCentavos, currency) })}
           onClose={() => setCheckoutOpen(false)}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 10 }}>
@@ -914,7 +996,7 @@ export function NewSaleScreen({
                   <div style={{ flex: 1 }}>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{it.name}</div>
                     <div className="muted" style={{ fontSize: 12 }}>
-                      {it.qty} ×{" "}
+                      {it.sellMode === "kilo" ? formatQty(it.qty, "kilo") + " @ " : `${it.qty} × `}
                       <button
                         type="button"
                         style={{
@@ -931,9 +1013,9 @@ export function NewSaleScreen({
                           setPriceEditStr(centavosToInput(it.unitPriceCentavos));
                         }}
                       >
-                        {formatCentavos(it.unitPriceCentavos, currency)}
+                        {formatPriceWithUnit(it.unitPriceCentavos, currency, it.sellMode ?? "piece")}
                       </button>{" "}
-                      = {formatCentavos(it.qty * it.unitPriceCentavos, currency)}
+                      = {formatCentavos(lineTotalOf(it), currency)}
                     </div>
                   </div>
                   <div style={{ display: "flex", gap: 4 }}>
@@ -951,7 +1033,7 @@ export function NewSaleScreen({
                     <button
                       type="button"
                       className="chip"
-                      aria-label={`Remove ${it.name}`}
+                      aria-label={t("Remove {0}", { "0": it.name })}
                       onClick={() => removeItem(it.productId)}
                     >
                       ×
@@ -966,13 +1048,14 @@ export function NewSaleScreen({
                   style={{ marginTop: 8 }}
                   onClick={() => setCheckoutOpen(false)}
                 >
-                  + Add / change products
+                  
+                  {t("+ Add / change products")}
                 </button>
               ) : null}
               {discountCentavos > 0 ? (
-                <KV k="Discount" v={`−${formatCentavos(discountCentavos, currency)}`} />
+                <KV k={t("Discount")} v={`−${formatCentavos(discountCentavos, currency)}`} />
               ) : null}
-              <KV k="Total" v={formatCentavos(totalCentavos, currency)} strong />
+              <KV k={t("Total")} v={formatCentavos(totalCentavos, currency)} strong />
             </div>
 
             <div style={{ display: "flex", gap: 8 }}>
@@ -988,7 +1071,8 @@ export function NewSaleScreen({
                   }
                 }}
               >
-                Paid now
+                
+                {t("Paid now")}
               </button>
               <button
                 type="button"
@@ -1000,14 +1084,15 @@ export function NewSaleScreen({
                   if (!isCorrection) setCashGivenStr("");
                 }}
               >
-                Pending payment (utang)
+                
+                {t("Pending payment (utang)")}
               </button>
             </div>
 
             {isCredit ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <label className="field-label">
-                  <span>Customer name *</span>
+                  <span>{t("Customer name *")}</span>
                   <input
                     className="field-input"
                     list="ate-anne-customers"
@@ -1016,7 +1101,7 @@ export function NewSaleScreen({
                       clearPreview();
                       setCustomerName(e.target.value);
                     }}
-                    placeholder="e.g. Ate Maria"
+                    placeholder={t("e.g. Ate Maria")}
                   />
                   <datalist id="ate-anne-customers">
                     {customers.map((c) => (
@@ -1025,7 +1110,7 @@ export function NewSaleScreen({
                   </datalist>
                 </label>
                 <label className="field-label">
-                  <span>Due date (optional)</span>
+                  <span>{t("Due date (optional)")}</span>
                   <input
                     type="date"
                     className="field-input"
@@ -1041,7 +1126,7 @@ export function NewSaleScreen({
 
             {splitPayments.length === 0 ? (
               <>
-                <SectionLabel>{isCredit ? "Down payment account (optional)" : "Payment account"}</SectionLabel>
+                <SectionLabel>{isCredit ? t("Down payment account (optional)") : t("Payment account")}</SectionLabel>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   {accountOptions.map((a) => (
                     <button
@@ -1059,7 +1144,7 @@ export function NewSaleScreen({
                 </div>
 
                 <label className="field-label">
-                  <span>{isCredit ? "Amount paid now (leave blank for ₱0)" : "Amount given"}</span>
+                  <span>{isCredit ? t("Amount paid now (leave blank for ₱0)") : t("Amount given")}</span>
                   <input
                     className="field-input"
                     inputMode="decimal"
@@ -1084,7 +1169,8 @@ export function NewSaleScreen({
                         setCashGivenStr(centavosToInput(totalCentavos));
                       }}
                     >
-                      Exact
+                      
+                      {t("Exact")}
                     </button>
                     {[100, 200, 500, 1000].map((v) => (
                       <button
@@ -1105,7 +1191,7 @@ export function NewSaleScreen({
               </>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <SectionLabel>Split payments</SectionLabel>
+                <SectionLabel>{t("Split payments")}</SectionLabel>
                 {splitPayments.map((sp, idx) => (
                   <div key={idx} style={{ display: "flex", gap: 6 }}>
                     <select
@@ -1153,7 +1239,8 @@ export function NewSaleScreen({
                         setSplitPayments((prev) => [...prev, { accountId: nextAcc.id, amountStr: "" }]);
                       }}
                     >
-                      + Add account
+                      
+                      {t("+ Add account")}
                     </button>
                   ) : null}
                   <button
@@ -1170,17 +1257,18 @@ export function NewSaleScreen({
                       setSplitPayments([]);
                     }}
                   >
-                    Switch to single payment
+                    
+                    {t("Switch to single payment")}
                   </button>
                 </div>
               </div>
             )}
 
             {changeCentavos > 0 ? (
-              <KV k="Change (sukli)" v={formatCentavos(changeCentavos, currency)} strong />
+              <KV k={t("Change (sukli)")} v={formatCentavos(changeCentavos, currency)} strong />
             ) : null}
             {isCredit ? (
-              <KV k="Unpaid balance" v={formatCentavos(unpaidCentavos, currency)} strong />
+              <KV k={t("Unpaid balance")} v={formatCentavos(unpaidCentavos, currency)} strong />
             ) : null}
 
             <button
@@ -1189,8 +1277,8 @@ export function NewSaleScreen({
               onClick={() => setShowMoreOptions((v) => !v)}
             >
               {showMoreOptions
-                ? "Hide more options ▴"
-                : `More options${activeMoreCount > 0 ? ` (${activeMoreCount} set)` : " (discount, split, date, note)"} ▾`}
+                ? t("Hide more options ▴")
+                : t("More options{0} ▾", { "0": activeMoreCount > 0 ? t(" ({0} set)", { "0": activeMoreCount }) : t(" (discount, split, date, note)") })}
             </button>
 
             {showMoreOptions ? (
@@ -1211,12 +1299,13 @@ export function NewSaleScreen({
                       ]);
                     }}
                   >
-                    + Split payment across 2 accounts
+                    
+                    {t("+ Split payment across 2 accounts")}
                   </button>
                 ) : null}
                 {changeCentavos > 0 ? (
                   <label className="field-label">
-                    <span>Give change (sukli) from</span>
+                    <span>{t("Give change (sukli) from")}</span>
                     <select
                       className="field-input"
                       value={changeAccountId ?? computedPayments[0]?.accountId ?? primaryAccountId}
@@ -1237,7 +1326,7 @@ export function NewSaleScreen({
                   </label>
                 ) : null}
                 <label className="field-label">
-                  <span>Discount ({currency})</span>
+                  <span>{t("Discount (")}{currency})</span>
                   <input
                     className="field-input"
                     inputMode="decimal"
@@ -1250,7 +1339,7 @@ export function NewSaleScreen({
                   />
                 </label>
                 <label className="field-label">
-                  <span>Sale date</span>
+                  <span>{t("Sale date")}</span>
                   <input
                     type="date"
                     className="field-input"
@@ -1263,7 +1352,7 @@ export function NewSaleScreen({
                   />
                 </label>
                 <label className="field-label">
-                  <span>Note (optional)</span>
+                  <span>{t("Note (optional)")}</span>
                   <input
                     className="field-input"
                     value={note}
@@ -1271,7 +1360,7 @@ export function NewSaleScreen({
                       clearPreview();
                       setNote(e.target.value);
                     }}
-                    placeholder="Optional note"
+                    placeholder={t("Optional note")}
                   />
                 </label>
               </div>
@@ -1280,12 +1369,12 @@ export function NewSaleScreen({
             {isCorrection ? (
               <>
                 <label className="field-label">
-                  <span>Reason for correction (optional)</span>
+                  <span>{t("Reason for correction (optional)")}</span>
                   <input
                     className="field-input"
                     value={corrReason}
                     onChange={(e) => setCorrReason(e.target.value)}
-                    placeholder="e.g. Wrong quantity or payment method"
+                    placeholder={t("e.g. Wrong quantity or payment method")}
                   />
                 </label>
                 {corrPreview ? <CorrectionPreviewBox preview={corrPreview} currency={currency} /> : null}
@@ -1296,7 +1385,8 @@ export function NewSaleScreen({
                     disabled={busy}
                     onClick={() => (onCancelCorrection ? onCancelCorrection() : setCheckoutOpen(false))}
                   >
-                    Cancel
+                    
+                    {t("Cancel")}
                   </button>
                   {!corrPreview ? (
                     <button
@@ -1305,7 +1395,7 @@ export function NewSaleScreen({
                       disabled={busy}
                       onClick={() => void submitCorrection(true)}
                     >
-                      {busy ? "Checking..." : "Preview changes"}
+                      {busy ? t("Checking...") : t("Preview changes")}
                     </button>
                   ) : (
                     <button
@@ -1314,7 +1404,7 @@ export function NewSaleScreen({
                       disabled={busy}
                       onClick={() => void submitCorrection(false)}
                     >
-                      {busy ? "Saving..." : "Save correction"}
+                      {busy ? t("Saving...") : t("Save correction")}
                     </button>
                   )}
                 </div>
@@ -1328,8 +1418,8 @@ export function NewSaleScreen({
                   onClick={() => void submitSale(false)}
                 >
                   {busy
-                    ? "Saving..."
-                    : `Save ${formatCentavos(totalCentavos, currency)} & next sale`}
+                    ? t("Saving...")
+                    : t("Save {0} & next sale", { "0": formatCentavos(totalCentavos, currency) })}
                 </button>
                 <button
                   type="button"
@@ -1337,7 +1427,8 @@ export function NewSaleScreen({
                   disabled={busy}
                   onClick={() => void submitSale(true)}
                 >
-                  Save &amp; view receipt
+                  
+                  {t("Save & view receipt")}
                 </button>
               </div>
             )}
@@ -1355,6 +1446,37 @@ export function NewSaleScreen({
           onFunded={() => {
             setInsufficient(null);
             onAccountsChanged?.();
+          }}
+        />
+      ) : null}
+
+      {kiloModalProd ? (
+        <KiloSaleModal
+          product={kiloModalProd}
+          currency={currency}
+          initialGrams={items.find((i) => i.productId === kiloModalProd.id)?.qty}
+          initialUnitPriceCentavos={items.find((i) => i.productId === kiloModalProd.id)?.unitPriceCentavos}
+          initialEnteredByAmount={items.find((i) => i.productId === kiloModalProd.id)?.enteredByAmount}
+          initialLineTotalCentavos={items.find((i) => i.productId === kiloModalProd.id)?.lineTotalCentavos}
+          onConfirm={(res) => confirmKiloItem(kiloModalProd, res)}
+          onQuickPrice={() => {
+            const p = kiloModalProd;
+            setKiloModalProd(null);
+            setQuickPriceProd(p);
+          }}
+          onClose={() => setKiloModalProd(null)}
+        />
+      ) : null}
+
+      {quickPriceProd ? (
+        <QuickPriceModal
+          businessId={businessId}
+          product={quickPriceProd}
+          currency={currency}
+          onClose={() => setQuickPriceProd(null)}
+          onSaved={(updated) => {
+            setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+            setQuickPriceProd(null);
           }}
         />
       ) : null}

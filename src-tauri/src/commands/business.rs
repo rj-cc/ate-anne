@@ -87,3 +87,13 @@ pub async fn switch_business(
 pub async fn set_app_theme(db: State<'_, Database>, theme: String) -> AppResult<String> {
     run_db(db, move |conn| business::set_theme(conn, &theme)).await
 }
+
+#[tauri::command]
+pub async fn get_app_language(db: State<'_, Database>) -> AppResult<String> {
+    run_db(db, |conn| business::get_app_language(conn)).await
+}
+
+#[tauri::command]
+pub async fn set_app_language(db: State<'_, Database>, language: String) -> AppResult<String> {
+    run_db(db, move |conn| business::set_app_language(conn, &language)).await
+}

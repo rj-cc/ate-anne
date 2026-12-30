@@ -1,4 +1,6 @@
-use crate::domain::costing::{allocate_pro_rata, remove_weighted_average_cost};
+use crate::domain::costing::{
+    allocate_pro_rata, compute_kilo_line_total, format_qty_for_mode, remove_weighted_average_cost,
+};
 use crate::domain::money::Centavos;
 use crate::error::{AppError, AppResult};
 use crate::storage::business::{find_business, get_business_settings};
@@ -22,6 +24,10 @@ pub struct NewSaleItemInput {
     pub product_id: i64,
     pub qty: i64,
     pub unit_price_centavos: Centavos,
+    #[serde(default)]
+    pub line_total_centavos: Option<Centavos>,
+    #[serde(default)]
+    pub entered_by_amount: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -129,7 +135,7 @@ pub fn get_sale_detail(conn: &Connection, business_id: i64, sale_id: i64) -> App
     } = hdr;
 
     let mut item_stmt = conn.prepare(
-        "SELECT si.id, si.product_id, p.name, si.qty, si.unit_price_centavos,
+        "SELECT si.id, si.product_id, p.name, p.sell_mode, si.entered_by_amount, si.qty, si.unit_price_centavos,
                 si.line_total_centavos, si.discount_share_centavos, si.cogs_centavos
          FROM sale_items si
          JOIN products p ON p.business_id = si.business_id AND p.id = si.product_id
@@ -137,15 +143,18 @@ pub fn get_sale_detail(conn: &Connection, business_id: i64, sale_id: i64) -> App
          ORDER BY si.id ASC",
     )?;
     let item_rows = item_stmt.query_map(params![business_id, sale_id], |row| {
-        let line_total: i64 = row.get(5)?;
-        let disc_share: i64 = row.get(6)?;
-        let cogs: i64 = row.get(7)?;
+        let entered_int: i64 = row.get(4)?;
+        let line_total: i64 = row.get(7)?;
+        let disc_share: i64 = row.get(8)?;
+        let cogs: i64 = row.get(9)?;
         Ok(SaleItemDetail {
             id: row.get(0)?,
             product_id: row.get(1)?,
             product_name: row.get(2)?,
-            qty: row.get(3)?,
-            unit_price_centavos: row.get(4)?,
+            sell_mode: row.get(3)?,
+            entered_by_amount: entered_int != 0,
+            qty: row.get(5)?,
+            unit_price_centavos: row.get(6)?,
             line_total_centavos: line_total,
             discount_share_centavos: disc_share,
             cogs_centavos: cogs,
@@ -199,51 +208,73 @@ pub fn get_sale_detail(conn: &Connection, business_id: i64, sale_id: i64) -> App
     let cogs_centavos: i64 = items.iter().map(|i| i.cogs_centavos).sum();
     let profit_centavos = total_centavos - cogs_centavos;
 
-    // Build plain-text receipt for sharing
+    // Build plain-text receipt for sharing (labels follow the app language)
+    let fil = crate::services::business::get_app_language(conn)? == "fil";
+    let lbl = |en: &'static str, fi: &'static str| if fil { fi } else { en };
     let mut lines = vec![
         biz.name.clone(),
-        format!("Receipt #{receipt_no}  ({local_date})"),
+        format!(
+            "{}{receipt_no}  ({local_date})",
+            lbl("Receipt #", "Resibo #")
+        ),
         "------------------------------".to_string(),
     ];
     for item in &items {
-        lines.push(format!(
-            "{} x{}  {}",
-            item.product_name,
-            item.qty,
-            format_peso_plain(item.line_total_centavos, &settings.currency)
-        ));
+        if item.sell_mode == "kilo" {
+            lines.push(format!(
+                "{} {} @ {}/kg  {}",
+                item.product_name,
+                format_qty_for_mode(item.qty, "kilo"),
+                format_peso_plain(item.unit_price_centavos, &settings.currency),
+                format_peso_plain(item.line_total_centavos, &settings.currency)
+            ));
+        } else {
+            lines.push(format!(
+                "{} x{}  {}",
+                item.product_name,
+                item.qty,
+                format_peso_plain(item.line_total_centavos, &settings.currency)
+            ));
+        }
     }
     lines.push("------------------------------".to_string());
     if discount_centavos > 0 {
         lines.push(format!(
-            "Subtotal: {}",
+            "{}: {}",
+            lbl("Subtotal", "Subtotal"),
             format_peso_plain(subtotal_centavos, &settings.currency)
         ));
         lines.push(format!(
-            "Discount: -{}",
+            "{}: -{}",
+            lbl("Discount", "Diskwento"),
             format_peso_plain(discount_centavos, &settings.currency)
         ));
     }
     lines.push(format!(
-        "TOTAL: {}",
+        "{}: {}",
+        lbl("TOTAL", "KABUUAN"),
         format_peso_plain(total_centavos, &settings.currency)
     ));
     for p in &payments {
         lines.push(format!(
-            "Paid ({}): {}",
+            "{} ({}): {}",
+            lbl("Paid", "Bayad"),
             p.account_name,
             format_peso_plain(p.amount_centavos, &settings.currency)
         ));
     }
     if change_centavos > 0 {
-        let via = change_account_name.as_deref().unwrap_or("Account");
+        let via = change_account_name
+            .as_deref()
+            .unwrap_or(lbl("Account", "Account"));
         lines.push(format!(
-            "Change ({via}): {}",
+            "{} ({via}): {}",
+            lbl("Change", "Sukli"),
             format_peso_plain(change_centavos, &settings.currency)
         ));
     }
     if status == "voided" {
-        lines.push("*** VOIDED ***".to_string());
+        lines.push(lbl("*** VOIDED ***", "*** KANSELADO ***").to_string());
     }
     if !settings.receipt_footer.trim().is_empty() {
         lines.push(String::new());
@@ -310,15 +341,17 @@ pub fn get_sale_detail(conn: &Connection, business_id: i64, sale_id: i64) -> App
     };
     if is_credit {
         if let Some(c) = &customer_name {
-            lines.push(format!("Customer: {c}"));
+            lines.push(format!("{}: {c}", lbl("Customer", "Suki")));
         }
         lines.push(format!(
-            "Paid so far: {}",
+            "{}: {}",
+            lbl("Paid so far", "Nabayaran na"),
             format_peso_plain(down + collected, &settings.currency)
         ));
         for c in collections.iter().filter(|c| c.status == "posted") {
             lines.push(format!(
-                "Collected {} ({}): {}",
+                "{} {} ({}): {}",
+                lbl("Collected", "Nasingil"),
                 c.local_date,
                 c.account_name,
                 format_peso_plain(c.amount_centavos, &settings.currency)
@@ -326,7 +359,8 @@ pub fn get_sale_detail(conn: &Connection, business_id: i64, sale_id: i64) -> App
         }
         if balance_centavos > 0 {
             lines.push(format!(
-                "PENDING PAYMENT: {}",
+                "{}: {}",
+                lbl("PENDING PAYMENT", "UTANG PA"),
                 format_peso_plain(balance_centavos, &settings.currency)
             ));
         }
@@ -398,26 +432,56 @@ pub fn record_sale(conn: &mut Connection, input: RecordSaleInput) -> AppResult<S
         return Err(AppError::Validation("Discount cannot be negative.".into()));
     }
 
-    // Validate items & compute line totals
+    // Validate items & compute line totals (unit-aware: pieces vs integer grams)
     let mut line_totals = Vec::with_capacity(input.items.len());
+    let mut entered_flags = Vec::with_capacity(input.items.len());
     let mut subtotal: i64 = 0;
     for item in &input.items {
         if item.qty <= 0 {
-            return Err(AppError::Validation("Quantity must be at least 1.".into()));
+            return Err(AppError::Validation(
+                "Quantity must be greater than zero.".into(),
+            ));
         }
         if item.unit_price_centavos < 0 {
             return Err(AppError::Validation(
                 "Unit price cannot be negative.".into(),
             ));
         }
-        let lt = item
-            .unit_price_centavos
-            .checked_mul(item.qty)
-            .ok_or_else(|| AppError::Validation("Line total is too large.".into()))?;
+        let prod_mode: String = conn
+            .query_row(
+                "SELECT sell_mode FROM products WHERE business_id = ?1 AND id = ?2",
+                params![input.business_id, item.product_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound("One of the products was not found.".into()))?;
+        let by_amount = prod_mode == "kilo" && item.entered_by_amount.unwrap_or(false);
+        let lt = if prod_mode == "kilo" {
+            if by_amount {
+                let exact = item.line_total_centavos.ok_or_else(|| {
+                    AppError::Validation(
+                        "Exact amount is required when selling by peso amount.".into(),
+                    )
+                })?;
+                if exact < 0 {
+                    return Err(AppError::Validation(
+                        "Line total cannot be negative.".into(),
+                    ));
+                }
+                exact
+            } else {
+                compute_kilo_line_total(item.qty, item.unit_price_centavos)
+            }
+        } else {
+            item.unit_price_centavos
+                .checked_mul(item.qty)
+                .ok_or_else(|| AppError::Validation("Line total is too large.".into()))?
+        };
         subtotal = subtotal
             .checked_add(lt)
             .ok_or_else(|| AppError::Validation("Sale subtotal is too large.".into()))?;
         line_totals.push(lt);
+        entered_flags.push(by_amount);
     }
 
     if discount > subtotal {
@@ -597,11 +661,16 @@ pub fn record_sale(conn: &mut Connection, input: RecordSaleInput) -> AppResult<S
             params![next_qty, next_val, input.business_id, item.product_id],
         )?;
 
+        let by_amt = if prod.sell_mode == "kilo" && item.entered_by_amount.unwrap_or(false) {
+            1
+        } else {
+            0
+        };
         tx.execute(
             "INSERT INTO sale_items (
                 business_id, sale_id, product_id, qty, unit_price_centavos,
-                line_total_centavos, discount_share_centavos, cogs_centavos
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                line_total_centavos, discount_share_centavos, cogs_centavos, entered_by_amount
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 input.business_id,
                 sale_id,
@@ -611,6 +680,7 @@ pub fn record_sale(conn: &mut Connection, input: RecordSaleInput) -> AppResult<S
                 line_total,
                 disc_share,
                 cogs,
+                by_amt,
             ],
         )?;
 

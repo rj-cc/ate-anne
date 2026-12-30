@@ -8,6 +8,7 @@ import { checkVoidBalanceImpact, type VoidBalanceWarning } from "../../ipc/finan
 import { extractErrorMessage, type Account } from "../../ipc/business";
 import { centavosToInput, parseMoneyToCentavos } from "../../ipc/inventory";
 import { collectCreditPayment, getSaleDetail, shareReceiptText, voidSale, type SaleDetail } from "../../ipc/sales";
+import { useI18n } from "../../i18n";
 
 export function SaleDetailScreen({
   businessId,
@@ -26,6 +27,7 @@ export function SaleDetailScreen({
   onOpenSale?: (saleId: number) => void;
   onStartCorrectSale?: (sale: SaleDetail) => void;
 }) {
+  const { t } = useI18n();
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const { busy, runLocked } = useSubmitLock();
@@ -61,7 +63,7 @@ export function SaleDetailScreen({
       setCollectError("");
       const amount = parseMoneyToCentavos(collectAmount);
       if (amount === null || amount <= 0) {
-        setCollectError("Enter a payment amount greater than zero.");
+        setCollectError(t("Enter a payment amount greater than zero."));
         return;
       }
       try {
@@ -102,27 +104,27 @@ export function SaleDetailScreen({
     if (!sale) return;
     setShareNote("");
     try {
-      const res = await shareReceiptText("Receipt #" + String(sale.receiptNo), sale.receiptText);
+      const res = await shareReceiptText(t("Receipt #") + String(sale.receiptNo), sale.receiptText);
       if (res.shared) {
-        setShareNote("Opened share sheet.");
+        setShareNote(t("Opened share sheet."));
         return;
       }
       if (typeof navigator !== "undefined" && navigator.share) {
         await navigator.share({
-          title: "Receipt #" + String(sale.receiptNo),
+          title: t("Receipt #") + String(sale.receiptNo),
           text: sale.receiptText,
         });
-        setShareNote("Receipt shared.");
+        setShareNote(t("Receipt shared."));
         return;
       }
       if (typeof navigator !== "undefined" && navigator.clipboard) {
         await navigator.clipboard.writeText(sale.receiptText);
-        setShareNote("Receipt copied to clipboard.");
+        setShareNote(t("Receipt copied to clipboard."));
         return;
       }
-      setShareNote("Copy the receipt text below to share it.");
+      setShareNote(t("Copy the receipt text below to share it."));
     } catch {
-      setShareNote("Copy the receipt text below to share it.");
+      setShareNote(t("Copy the receipt text below to share it."));
     }
   };
 
@@ -173,7 +175,7 @@ export function SaleDetailScreen({
     setEditColErr("");
     const amt = editColCancelOnly ? undefined : parseMoneyToCentavos(editColAmount);
     if (!editColCancelOnly && (amt === null || amt === undefined || amt <= 0)) {
-      setEditColErr("Enter a valid payment amount greater than zero.");
+      setEditColErr(t("Enter a valid payment amount greater than zero."));
       return;
     }
     await runLocked(async () => {
@@ -205,15 +207,15 @@ export function SaleDetailScreen({
     });
   };
 
-  if (loading) return <div className="screen-pad muted">Loading sale...</div>;
-  if (!sale) return <div className="screen-pad"><ErrorBanner message={error || "Sale not found."} /></div>;
+  if (loading) return <div className="screen-pad muted">{t("Loading sale...")}</div>;
+  if (!sale) return <div className="screen-pad"><ErrorBanner message={error || t("Sale not found.")} /></div>;
 
   return (
     <div className="screen-pad">
       <ErrorBanner message={error} />
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-        <div style={{ fontSize: 22, fontWeight: 700 }}>Receipt #{sale.receiptNo}</div>
+        <div style={{ fontSize: 22, fontWeight: 700 }}>{t("Receipt #")}{sale.receiptNo}</div>
         <span
           className="status-badge"
           style={
@@ -223,15 +225,15 @@ export function SaleDetailScreen({
           }
         >
           {sale.status === "voided"
-            ? "VOIDED"
+            ? t("VOIDED")
             : sale.isCredit && sale.balanceCentavos > 0
-            ? "PENDING PAYMENT"
-            : "Posted"}
+            ? t("PENDING PAYMENT")
+            : t("Posted")}
         </span>
       </div>
       <div className="muted">
         {sale.localDate}
-        {sale.correctedFromReceiptNo ? ` · corrected from #${sale.correctedFromReceiptNo}` : ""}
+        {sale.correctedFromReceiptNo ? t(" · corrected from #{0}", { "0": sale.correctedFromReceiptNo }) : ""}
         {sale.note ? " · " + sale.note : ""}
       </div>
       {sale.replacedByReceiptNo ? (
@@ -243,67 +245,68 @@ export function SaleDetailScreen({
             if (sale.replacedBySaleId && onOpenSale) onOpenSale(sale.replacedBySaleId);
           }}
         >
-          This receipt was corrected and replaced by <strong>Receipt #{sale.replacedByReceiptNo}</strong> ›
+          
+          {t("This receipt was corrected and replaced by")} <strong>{t("Receipt #")}{sale.replacedByReceiptNo}</strong> ›
         </button>
       ) : null}
 
       {sale.status === "voided" ? (
         <Note>
-          Voided{sale.voidReason ? ": " + sale.voidReason : ""}. Stock and all account movements
-          have been reversed.
+          
+          {t("Voided")}{sale.voidReason ? ": " + sale.voidReason : ""}{t(". Stock and all account movements have been reversed.")}
         </Note>
       ) : null}
 
-      <SectionLabel>Items</SectionLabel>
+      <SectionLabel>{t("Items")}</SectionLabel>
       <div className="card">
         {sale.items.map((it) => (
           <div key={it.id} className="row-btn static">
             <div>
               <div style={{ fontWeight: 600 }}>{it.productName} × {it.qty}</div>
               <div className="muted">
-                {formatCentavos(it.unitPriceCentavos, currency)} each · Cost {formatCentavos(it.cogsCentavos, currency)}
+                {formatCentavos(it.unitPriceCentavos, currency)}  {t("each · Cost")} {formatCentavos(it.cogsCentavos, currency)}
               </div>
             </div>
             <div style={{ textAlign: "right" }}>
               <div style={{ fontWeight: 600 }}>{formatCentavos(it.lineTotalCentavos, currency)}</div>
-              <div className="muted">Tubo {formatCentavos(it.profitCentavos, currency)}</div>
+              <div className="muted">{t("Tubo")} {formatCentavos(it.profitCentavos, currency)}</div>
             </div>
           </div>
         ))}
       </div>
 
-      <SectionLabel>Totals &amp; profit</SectionLabel>
+      <SectionLabel>{t("Totals & profit")}</SectionLabel>
       <div className="card">
-        <KV k="Subtotal" v={formatCentavos(sale.subtotalCentavos, currency)} />
+        <KV k={t("Subtotal")} v={formatCentavos(sale.subtotalCentavos, currency)} />
         {sale.discountCentavos > 0 ? (
-          <KV k="Discount" v={"−" + formatCentavos(sale.discountCentavos, currency)} />
+          <KV k={t("Discount")} v={"−" + formatCentavos(sale.discountCentavos, currency)} />
         ) : null}
-        <KV k="Sale total" v={formatCentavos(sale.totalCentavos, currency)} strong />
-        <KV k="Cost of items sold (COGS)" v={formatCentavos(sale.cogsCentavos, currency)} />
-        <KV k="Profit (tubo)" v={formatCentavos(sale.profitCentavos, currency)} strong />
+        <KV k={t("Sale total")} v={formatCentavos(sale.totalCentavos, currency)} strong />
+        <KV k={t("Cost of items sold (COGS)")} v={formatCentavos(sale.cogsCentavos, currency)} />
+        <KV k={t("Profit (tubo)")} v={formatCentavos(sale.profitCentavos, currency)} strong />
       </div>
 
       {sale.isCredit ? (
         <>
-          <SectionLabel>Pending payment (utang)</SectionLabel>
+          <SectionLabel>{t("Pending payment (utang)")}</SectionLabel>
           <div className="card">
-            <KV k="Customer" v={sale.customerName ?? "—"} strong />
-            {sale.dueDate ? <KV k="Due date" v={sale.dueDate} /> : null}
-            <KV k="Paid so far" v={formatCentavos(sale.paidCentavos, currency)} />
+            <KV k={t("Customer")} v={sale.customerName ?? "—"} strong />
+            {sale.dueDate ? <KV k={t("Due date")} v={sale.dueDate} /> : null}
+            <KV k={t("Paid so far")} v={formatCentavos(sale.paidCentavos, currency)} />
             <KV
-              k="Still owed"
+              k={t("Still owed")}
               v={formatCentavos(sale.status === "voided" ? 0 : sale.balanceCentavos, currency)}
               strong
             />
             {sale.collections.length > 0 ? (
               <>
-                <div className="muted" style={{ marginTop: 8 }}>Collected payments</div>
+                <div className="muted" style={{ marginTop: 8 }}>{t("Collected payments")}</div>
                 {sale.collections.map((c) => (
                   <div key={c.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "6px 0", borderTop: "1px solid var(--border-subtle)" }}>
                     <div style={{ flex: 1 }}>
                       <div style={{ fontSize: 13 }}>
                         {c.localDate} · {c.accountName}
-                        {c.status === "voided" ? " (voided)" : ""}
+                        {c.status === "voided" ? t(" (voided)") : ""}
                       </div>
                       {c.note ? <div className="muted" style={{ fontSize: 12 }}>{c.note}</div> : null}
                     </div>
@@ -311,7 +314,8 @@ export function SaleDetailScreen({
                       <strong>{formatCentavos(c.amountCentavos, currency)}</strong>
                       {c.status === "posted" && sale.status === "posted" ? (
                         <button type="button" className="chip" onClick={() => openCorrectCollection(c)}>
-                          Correct
+                          
+                          {t("Correct")}
                         </button>
                       ) : null}
                     </div>
@@ -335,28 +339,29 @@ export function SaleDetailScreen({
                 setShowCollect(true);
               }}
             >
-              Collect payment · {formatCentavos(sale.balanceCentavos, currency)} owed
+              
+              {t("Collect payment ·")} {formatCentavos(sale.balanceCentavos, currency)}  {t("owed")}
             </button>
           ) : null}
         </>
       ) : null}
 
-      <SectionLabel>Payment &amp; account effect</SectionLabel>
+      <SectionLabel>{t("Payment & account effect")}</SectionLabel>
       <div className="card">
-        {sale.payments.length === 0 ? <div className="muted">No payment received at sale time.</div> : null}
+        {sale.payments.length === 0 ? <div className="muted">{t("No payment received at sale time.")}</div> : null}
         {sale.payments.map((p) => (
-          <KV key={p.accountId} k={(sale.isCredit ? "Down payment in " : "Received in ") + p.accountName} v={formatCentavos(p.amountCentavos, currency)} />
+          <KV key={p.accountId} k={(sale.isCredit ? t("Down payment in") : t("Received in")) + " " + p.accountName} v={formatCentavos(p.amountCentavos, currency)} />
         ))}
         {sale.changeCentavos > 0 ? (
           <KV
-            k={"Change (sukli) from " + (sale.changeAccountName ?? "Account")}
+            k={t("Change (sukli) from") + " " + (sale.changeAccountName ?? t("Account"))}
             v={"−" + formatCentavos(sale.changeCentavos, currency)}
           />
         ) : null}
         {sale.accountEffects.map((e) => (
           <KV
             key={"net-" + String(e.accountId)}
-            k={"Net " + e.accountName}
+            k={t("Net") + " " + e.accountName}
             v={(e.netCentavos > 0 ? "+" : "") + formatCentavos(e.netCentavos, currency)}
             strong
           />
@@ -365,7 +370,8 @@ export function SaleDetailScreen({
 
       <div className="stack" style={{ marginTop: 14 }}>
         <button type="button" className="big-btn primary" onClick={() => void handleShareReceipt()}>
-          Share / copy receipt
+          
+          {t("Share / copy receipt")}
         </button>
         {sale.status !== "voided" ? (
           <>
@@ -374,14 +380,16 @@ export function SaleDetailScreen({
               className="big-btn"
               onClick={() => onStartCorrectSale?.(sale)}
             >
-              Correct sale
+              
+              {t("Correct sale")}
             </button>
             <button
               type="button"
               className="big-btn danger"
               onClick={() => void openVoidModal()}
             >
-              Void sale
+              
+              {t("Void sale")}
             </button>
           </>
         ) : null}
@@ -389,7 +397,7 @@ export function SaleDetailScreen({
 
       {shareNote ? <Note>{shareNote}</Note> : null}
 
-      <SectionLabel>Plain-text receipt</SectionLabel>
+      <SectionLabel>{t("Plain-text receipt")}</SectionLabel>
       <pre
         className="card"
         style={{
@@ -405,13 +413,14 @@ export function SaleDetailScreen({
 
       {showCollect ? (
         <ModalSheet
-          title="Collect payment"
-          subtitle={"Still owed: " + formatCentavos(sale.balanceCentavos, currency) + ". Partial payments are allowed."}
+          title={t("Collect payment")}
+          subtitle={t("Still owed: {0}. Partial payments are allowed.", { "0": formatCentavos(sale.balanceCentavos, currency) })}
           onClose={() => setShowCollect(false)}
         >
           <form onSubmit={(e) => void handleCollect(e)}>
             <label className="field-label">
-              Amount received
+              
+              {t("Amount received")}
               <input
                 className="field-input"
                 type="number"
@@ -424,7 +433,8 @@ export function SaleDetailScreen({
               />
             </label>
             <label className="field-label">
-              Received in account
+              
+              {t("Received in account")}
               <select
                 className="field-input"
                 value={collectAccountId}
@@ -438,16 +448,18 @@ export function SaleDetailScreen({
               </select>
             </label>
             <label className="field-label">
-              Note (optional)
+              
+              {t("Note (optional)")}
               <input className="field-input" type="text" value={collectNote} onChange={(e) => setCollectNote(e.target.value)} />
             </label>
             <ErrorBanner message={collectError} />
             <div className="row-actions">
               <button type="button" className="big-btn" onClick={() => setShowCollect(false)} disabled={busy}>
-                Cancel
+                
+                {t("Cancel")}
               </button>
               <button type="submit" className="big-btn primary" disabled={busy}>
-                {busy ? "Saving..." : "Save payment"}
+                {busy ? t("Saving...") : t("Save payment")}
               </button>
             </div>
           </form>
@@ -456,27 +468,29 @@ export function SaleDetailScreen({
 
       {showVoid ? (
         <ModalSheet
-          title="Void this sale?"
-          subtitle="Voiding restores stock and reverses every payment and change (sukli) entry."
+          title={t("Void this sale?")}
+          subtitle={t("Voiding restores stock and reverses every payment and change (sukli) entry.")}
           onClose={() => setShowVoid(false)}
         >
           <form onSubmit={(e) => void handleVoid(e)}>
             {voidWarnings.length > 0 ? (
               <div className="warn-banner" style={{ marginBottom: 10 }}>
-                <strong>Heads up:</strong> Voiding this sale will make{" "}
+                <strong>{t("Heads up:")}</strong>  {t("Voiding this sale will make")}{" "}
                 {voidWarnings
-                  .map((w) => `${w.accountName} negative (${formatCentavos(w.afterBalanceCentavos, currency)})`)
+                  .map((w) => t("{0} negative ({1})", { "0": w.accountName, "1": formatCentavos(w.afterBalanceCentavos, currency) }))
                   .join(", ")}
-                . You can still void if this is the right fix.
+                
+                {t(". You can still void if this is the right fix.")}
               </div>
             ) : null}
             <label className="field-label">
-              Reason (required)
+              
+              {t("Reason (required)")}
               <input
                 className="field-input"
                 type="text"
                 value={voidReason}
-                placeholder="e.g. Wrong item, customer cancelled"
+                placeholder={t("e.g. Wrong item, customer cancelled")}
                 autoFocus
                 onChange={(e) => setVoidReason(e.target.value)}
               />
@@ -484,10 +498,11 @@ export function SaleDetailScreen({
             <ErrorBanner message={voidError} />
             <div className="row-actions">
               <button type="button" className="big-btn" onClick={() => setShowVoid(false)} disabled={busy}>
-                Cancel
+                
+                {t("Cancel")}
               </button>
               <button type="submit" className="big-btn danger" disabled={busy}>
-                {busy ? "Voiding..." : "Confirm void"}
+                {busy ? t("Voiding...") : t("Confirm void")}
               </button>
             </div>
           </form>
@@ -495,8 +510,8 @@ export function SaleDetailScreen({
       ) : null}
       {editColId !== null ? (
         <ModalSheet
-          title="Correct collected payment"
-          subtitle="Edit this single payment or cancel it without voiding the whole sale."
+          title={t("Correct collected payment")}
+          subtitle={t("Edit this single payment or cancel it without voiding the whole sale.")}
           onClose={() => setEditColId(null)}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
@@ -507,59 +522,62 @@ export function SaleDetailScreen({
                 className={!editColCancelOnly ? "chip active" : "chip"}
                 onClick={() => { setEditColCancelOnly(false); setEditColPreview(null); }}
               >
-                Edit payment
+                
+                {t("Edit payment")}
               </button>
               <button
                 type="button"
                 className={editColCancelOnly ? "chip active" : "chip"}
                 onClick={() => { setEditColCancelOnly(true); setEditColPreview(null); }}
               >
-                Cancel payment
+                
+                {t("Cancel payment")}
               </button>
             </div>
             {!editColCancelOnly ? (
               <>
                 <label className="field-label">
-                  <span>Amount ({currency})</span>
+                  <span>{t("Amount (")}{currency})</span>
                   <input className="field-input" inputMode="decimal" value={editColAmount} onChange={(e) => { setEditColPreview(null); setEditColAmount(e.target.value); }} />
                 </label>
                 <label className="field-label">
-                  <span>Account</span>
+                  <span>{t("Account")}</span>
                   <select className="field-input" value={editColAccountId} onChange={(e) => { setEditColPreview(null); setEditColAccountId(Number(e.target.value)); }}>
                     {!accounts.some((a) => a.id === editColAccountId) ? (
-                      <option value={editColAccountId}>{editColOrigAcctName || "Account"} (archived)</option>
+                      <option value={editColAccountId}>{editColOrigAcctName || t("Account")}  {t("(archived)")}</option>
                     ) : null}
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </select>
                 </label>
                 <label className="field-label">
-                  <span>Date</span>
+                  <span>{t("Date")}</span>
                   <input type="date" className="field-input" value={editColDate} onChange={(e) => { setEditColPreview(null); setEditColDate(e.target.value); }} />
                 </label>
                 <label className="field-label">
-                  <span>Note</span>
+                  <span>{t("Note")}</span>
                   <input className="field-input" value={editColNote} onChange={(e) => { setEditColPreview(null); setEditColNote(e.target.value); }} />
                 </label>
               </>
             ) : null}
             <label className="field-label">
-              <span>Reason (optional)</span>
-              <input className="field-input" value={editColReason} onChange={(e) => setEditColReason(e.target.value)} placeholder="e.g. Wrong account or duplicate" />
+              <span>{t("Reason (optional)")}</span>
+              <input className="field-input" value={editColReason} onChange={(e) => setEditColReason(e.target.value)} placeholder={t("e.g. Wrong account or duplicate")} />
             </label>
 
             {editColPreview ? <CorrectionPreviewBox preview={editColPreview} currency={currency} /> : null}
 
             <div className="row-actions">
               <button type="button" className="big-btn" disabled={busy} onClick={() => setEditColId(null)}>
-                Cancel
+                
+                {t("Cancel")}
               </button>
               {!editColPreview ? (
                 <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrectCollection(true)}>
-                  {busy ? "Checking..." : "Preview changes"}
+                  {busy ? t("Checking...") : t("Preview changes")}
                 </button>
               ) : (
                 <button type="button" className={editColCancelOnly ? "big-btn danger" : "big-btn primary"} disabled={busy} onClick={() => void runCorrectCollection(false)}>
-                  {busy ? "Saving..." : editColCancelOnly ? "Cancel payment" : "Save correction"}
+                  {busy ? t("Saving...") : editColCancelOnly ? t("Cancel payment") : t("Save correction")}
                 </button>
               )}
             </div>

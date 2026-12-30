@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { authenticateBiometric, authenticateDeviceCredential } from "../ipc/lock";
 import { BrandLogo } from "./BrandLogo";
 import { ErrorBanner, Note } from "./Ui";
+import { useI18n } from "../i18n";
 
 export function LockScreen({
   available,
@@ -12,6 +13,7 @@ export function LockScreen({
   hasDeviceCredential: boolean;
   onUnlocked: () => void;
 }) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -27,7 +29,7 @@ export function LockScreen({
         setError(res.errorMessage);
       }
     } catch (e) {
-      setError(typeof e === "string" ? e : "Could not verify fingerprint.");
+      setError(typeof e === "string" ? e : t("Could not verify fingerprint."));
     } finally {
       setBusy(false);
     }
@@ -45,7 +47,7 @@ export function LockScreen({
         setError(res.errorMessage);
       }
     } catch (e) {
-      setError(typeof e === "string" ? e : "Could not verify phone screen lock.");
+      setError(typeof e === "string" ? e : t("Could not verify phone screen lock."));
     } finally {
       setBusy(false);
     }
@@ -75,13 +77,13 @@ export function LockScreen({
       }}
     >
       <BrandLogo height={64} />
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>Ate Anne is locked</h1>
+      <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>{t("Ate Anne is locked")}</h1>
       <p className="muted" style={{ textAlign: "center", maxWidth: 300, margin: 0 }}>
         {available
-          ? "Verify your fingerprint or phone screen lock to view your business records."
+          ? t("Verify your fingerprint or phone screen lock to view your business records.")
           : hasDeviceCredential
-          ? "No fingerprint is enrolled on this phone right now. Use your phone screen lock to unlock Ate Anne."
-          : "Both fingerprints and phone screen lock were removed from this phone."}
+          ? t("No fingerprint is enrolled on this phone right now. Use your phone screen lock to unlock Ate Anne.")
+          : t("Both fingerprints and phone screen lock were removed from this phone.")}
       </p>
       <div style={{ width: "100%", maxWidth: 300, display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
         <ErrorBanner message={error} />
@@ -92,7 +94,7 @@ export function LockScreen({
             disabled={busy}
             onClick={tryBiometric}
           >
-            {busy ? "Checking..." : "Unlock with fingerprint"}
+            {busy ? t("Checking...") : t("Unlock with fingerprint")}
           </button>
         ) : null}
         {hasDeviceCredential ? (
@@ -102,12 +104,13 @@ export function LockScreen({
             disabled={busy}
             onClick={tryDeviceCredential}
           >
-            {busy && !available ? "Checking..." : "Use phone screen lock"}
+            {busy && !available ? t("Checking...") : t("Use phone screen lock")}
           </button>
         ) : null}
         {!available && !hasDeviceCredential ? (
           <Note>
-            Your business records remain safely in Android app storage, but Ate Anne cannot verify your identity without a fingerprint or phone screen lock. Set up a screen lock in Android Settings, or reinstall Ate Anne and restore a saved backup.
+            
+            {t("Your business records remain safely in Android app storage, but Ate Anne cannot verify your identity without a fingerprint or phone screen lock. Set up a screen lock in Android Settings, or reinstall Ate Anne and restore a saved backup.")}
           </Note>
         ) : null}
       </div>

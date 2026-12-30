@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { useCallback, useEffect, useState } from "react";
 import appIcon from "./assets/app-icon.png";
 import { BusinessFormModal, type BusinessFormValues } from "./components/BusinessFormModal";
@@ -125,6 +126,7 @@ function applyResolvedTheme(pref: "system" | "light" | "dark") {
 }
 
 export default function App() {
+  const { t } = useI18n();
   const [loading, setLoading] = useState(true);
   const { busy, runLocked } = useSubmitLock();
   const [pickerNotice, setPickerNotice] = useState("");
@@ -253,12 +255,12 @@ export default function App() {
       try {
         const picked = await pickBackupFile();
         if (picked.cancelled || !picked.stagedPath) {
-          setPickerNotice("Restore cancelled.");
+          setPickerNotice(t("Restore cancelled."));
           return;
         }
         setPickerRestore({
           stagedPath: picked.stagedPath,
-          displayName: picked.displayName || "Selected backup file",
+          displayName: picked.displayName || t("Selected backup file"),
           businessesCount: picked.businessesCount,
         });
       } catch (err) {
@@ -287,7 +289,7 @@ export default function App() {
       try {
         const res = await restoreBackup(pickerRestore.stagedPath);
         setPickerRestore(null);
-        setPickerNotice(`Restored ${res.businessesCount} business(es).`);
+        setPickerNotice(t("Restored {0} business(es).", { "0": res.businessesCount }));
         await loadStartup();
       } catch (err) {
         setError(extractErrorMessage(err));
@@ -349,6 +351,7 @@ export default function App() {
           name: values.name,
           currency: values.currency,
           lowStockDefault: values.lowStockDefault,
+          lowStockKiloDefault: values.lowStockKiloDefault,
           receiptFooter: values.receiptFooter,
         });
         setActiveDetail(detail);
@@ -365,6 +368,7 @@ export default function App() {
           name: values.name,
           currency: values.currency,
           lowStockDefault: values.lowStockDefault,
+          lowStockKiloDefault: values.lowStockKiloDefault,
           receiptFooter: values.receiptFooter,
         });
         setActiveDetail(detail);
@@ -425,7 +429,7 @@ export default function App() {
   if (!lockStatus) {
     return (
       <div className="app-shell" style={{ alignItems: "center", justifyContent: "center" }}>
-        <div className="muted">Opening Ate Anne...</div>
+        <div className="muted">{t("Opening Ate Anne...")}</div>
       </div>
     );
   }
@@ -447,7 +451,7 @@ export default function App() {
   if (loading) {
     return (
       <div className="app-shell" style={{ alignItems: "center", justifyContent: "center" }}>
-        <div className="muted">Opening Ate Anne...</div>
+        <div className="muted">{t("Opening Ate Anne...")}</div>
       </div>
     );
   }
@@ -473,25 +477,25 @@ export default function App() {
               <button
                 type="button"
                 className="app-back-btn"
-                aria-label="Back"
+                aria-label={t("Back")}
                 onClick={() => navigate(BACK_TO[screen]!)}
               >
                 ‹
               </button>
             ) : null}
-            <div className="app-topbar-title">{TITLES[screen]}</div>
+            <div className="app-topbar-title">{t(TITLES[screen])}</div>
             <button
               type="button"
               className="chip"
               onClick={() => navigate("picker")}
-              aria-label="Switch business"
+              aria-label={t("Switch business")}
             >
               {activeDetail.business.name} ▾
             </button>
           </div>
           <div className="app-topbar-brand">
-            <img src={appIcon} alt="Ate Anne icon" />
-            <span>Ate Anne</span>
+            <img src={appIcon} alt={t("Ate Anne icon")} />
+            <span>{t("Ate Anne")}</span>
           </div>
         </header>
       ) : null}
@@ -534,7 +538,11 @@ export default function App() {
           <SalesListScreen
             businessId={activeDetail.business.id}
             currency={activeDetail.settings.currency}
-            draftItemCount={saleDrafts[activeDetail.business.id]?.items.reduce((s, it) => s + it.qty, 0) ?? 0}
+            draftItemCount={(() => {
+              const d = saleDrafts[activeDetail.business.id];
+              if (!d) return 0;
+              return d.items.some((it) => it.sellMode === "kilo") ? d.items.length : d.items.reduce((s, it) => s + it.qty, 0);
+            })()}
             onNewSale={() => navigate("newSale")}
             onOpenPending={() => navigate("pending")}
             onOpenSale={(sid) => {
@@ -786,7 +794,7 @@ export default function App() {
       </main>
 
       {currentTab && activeDetail ? (
-        <nav className="app-bottomnav" aria-label="Main navigation">
+        <nav className="app-bottomnav" aria-label={t("Main navigation")}>
           {TABS.map(([id, label]) => (
             <button
               key={id}
@@ -794,7 +802,7 @@ export default function App() {
               className={currentTab === id ? "app-nav-btn active" : "app-nav-btn"}
               onClick={() => navigate(id)}
             >
-              {label}
+              {t(label)}
             </button>
           ))}
         </nav>
@@ -809,6 +817,7 @@ export default function App() {
                   name: activeDetail.business.name,
                   currency: activeDetail.settings.currency,
                   lowStockDefault: activeDetail.settings.lowStockDefault,
+            lowStockKiloDefault: activeDetail.settings.lowStockKiloDefault,
                   receiptFooter: activeDetail.settings.receiptFooter,
                 }
               : undefined
@@ -824,15 +833,16 @@ export default function App() {
       ) : null}
       {pickerRestore ? (
         <ModalSheet
-          title="Restore from this backup?"
-          subtitle="Restoring replaces every business and record currently on this phone. Ate Anne saves an automatic safety copy first."
+          title={t("Restore from this backup?")}
+          subtitle={t("Restoring replaces every business and record currently on this phone. Ate Anne saves an automatic safety copy first.")}
           onClose={() => void handleClosePickerRestore()}
         >
           <div className="note-box" style={{ wordBreak: "break-all", fontSize: 13 }}>
             <strong>{pickerRestore.displayName}</strong>
             {pickerRestore.businessesCount !== null ? (
               <div className="muted" style={{ marginTop: 4 }}>
-                Verified backup · {pickerRestore.businessesCount} business(es)
+                
+                {t("Verified backup ·")} {pickerRestore.businessesCount}  {t("business(es)")}
               </div>
             ) : null}
           </div>
@@ -843,7 +853,8 @@ export default function App() {
               disabled={busy}
               onClick={() => void handleClosePickerRestore()}
             >
-              Cancel
+              
+              {t("Cancel")}
             </button>
             <button
               type="button"
@@ -851,7 +862,7 @@ export default function App() {
               disabled={busy}
               onClick={() => void handleConfirmPickerRestore()}
             >
-              {busy ? "Restoring..." : "Restore now"}
+              {busy ? t("Restoring...") : t("Restore now")}
             </button>
           </div>
         </ModalSheet>
@@ -871,8 +882,8 @@ export default function App() {
       ) : null}
       {pendingLeaveAction && activeDetail ? (
         <ModalSheet
-          title="Leave this unfinished sale?"
-          subtitle="You have items in this sale that have not been saved yet."
+          title={t("Leave this unfinished sale?")}
+          subtitle={t("You have items in this sale that have not been saved yet.")}
           onClose={() => setPendingLeaveAction(null)}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
@@ -881,7 +892,8 @@ export default function App() {
               className="big-btn primary"
               onClick={() => setPendingLeaveAction(null)}
             >
-              Stay
+              
+              {t("Stay")}
             </button>
             <button
               type="button"
@@ -893,7 +905,8 @@ export default function App() {
                 act();
               }}
             >
-              Keep draft and leave
+              
+              {t("Keep draft and leave")}
             </button>
             <button
               type="button"
@@ -910,7 +923,8 @@ export default function App() {
                 act();
               }}
             >
-              Discard sale
+              
+              {t("Discard sale")}
             </button>
           </div>
         </ModalSheet>

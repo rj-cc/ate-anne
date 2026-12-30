@@ -20,6 +20,7 @@ fn backup_restore_roundtrip_creates_safety_copy_and_restores_exact_state() {
                     name: "Kanto Mart".into(),
                     currency: None,
                     low_stock_default: None,
+                    low_stock_kilo_default: None,
                     receipt_footer: None,
                 },
             )
@@ -57,6 +58,7 @@ fn backup_restore_roundtrip_creates_safety_copy_and_restores_exact_state() {
                 name: "After Backup Shop".into(),
                 currency: None,
                 low_stock_default: None,
+                low_stock_kilo_default: None,
                 receipt_footer: None,
             },
         )
@@ -92,6 +94,7 @@ fn restore_rejects_corrupt_non_ate_anne_and_tampered_backups_without_touching_li
                 name: "Safe Live Biz".into(),
                 currency: None,
                 low_stock_default: None,
+                low_stock_kilo_default: None,
                 receipt_footer: None,
             },
         )

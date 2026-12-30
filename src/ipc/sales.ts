@@ -25,6 +25,8 @@ export interface SaleItemDetail {
   id: number;
   productId: number;
   productName: string;
+  sellMode: "piece" | "kilo";
+  enteredByAmount: boolean;
   qty: number;
   unitPriceCentavos: number;
   lineTotalCentavos: number;

@@ -1,3 +1,4 @@
+import { LanguageSwitch, useI18n } from "../../i18n";
 import { ErrorBanner, SectionLabel } from "../../components/Ui";
 import type { BusinessDetail } from "../../ipc/business";
 
@@ -24,6 +25,7 @@ export function SettingsScreen({
   onOpenBackup: () => void;
   onOpenReports: () => void;
 }) {
+  const { t } = useI18n();
   const themes: { id: "system" | "light" | "dark"; label: string }[] = [
     { id: "system", label: "System" },
     { id: "light", label: "Light" },
@@ -34,9 +36,15 @@ export function SettingsScreen({
     <div className="screen-pad">
       <ErrorBanner message={error} />
 
-      <SectionLabel>Appearance</SectionLabel>
+      <SectionLabel>{t("Language")}</SectionLabel>
+      <div className="card" style={{ padding: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <span>{t("Language")}</span>
+        <LanguageSwitch />
+      </div>
+
+      <SectionLabel>{t("Appearance")}</SectionLabel>
       <div className="card" style={{ padding: 14 }}>
-        <div style={{ fontSize: 15, fontWeight: 500, marginBottom: 10 }}>Theme</div>
+        <div style={{ fontSize: 15, fontWeight: 500, marginBottom: 10 }}>{t("Theme")}</div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {themes.map((item) => (
             <button
@@ -47,40 +55,41 @@ export function SettingsScreen({
               disabled={busy}
               onClick={() => onChangeTheme(item.id)}
             >
-              {item.label}
+              {t(item.label)}
             </button>
           ))}
         </div>
       </div>
 
-      <SectionLabel>Current business</SectionLabel>
+      <SectionLabel>{t("Current business")}</SectionLabel>
       <div className="card">
         <button type="button" className="row-btn" onClick={onOpenBusinesses}>
           <span>
-            Business management
-            <div className="muted">Add, edit, archive, switch</div>
+            
+            {t("Business management")}
+            <div className="muted">{t("Add, edit, archive, switch")}</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
         <div className="row-btn static">
-          <span>Currency</span>
+          <span>{t("Currency")}</span>
           <span>{detail.settings.currency}</span>
         </div>
         <div className="row-btn static">
-          <span>Date format</span>
+          <span>{t("Date format")}</span>
           <span>{dateFormat}</span>
         </div>
         <div className="row-btn static">
-          <span>Low-stock warning</span>
+          <span>{t("Low-stock warning")}</span>
           <span>
             {detail.settings.lowStockDefault > 0
-              ? String(detail.settings.lowStockDefault) + " pcs"
-              : "Per product"}
+              ? String(detail.settings.lowStockDefault) + " " + t("pcs")
+              : t("Per product")}
           </span>
         </div>
         <div className="row-btn static">
-          <span>Receipt footer</span>
-          <span className="muted">{detail.settings.receiptFooter || "None"}</span>
+          <span>{t("Receipt footer")}</span>
+          <span className="muted">{detail.settings.receiptFooter || t("None")}</span>
         </div>
         <button
           type="button"
@@ -88,30 +97,32 @@ export function SettingsScreen({
           style={{ color: "var(--text-accent)", fontWeight: 600 }}
           onClick={onEditBusiness}
         >
-          <span>Edit business settings</span>
+          <span>{t("Edit business settings")}</span>
           <span>›</span>
         </button>
       </div>
 
-      <SectionLabel>Data &amp; app</SectionLabel>
+      <SectionLabel>{t("Data & app")}</SectionLabel>
       <div className="card">
         <button type="button" className="row-btn" onClick={onOpenBackup}>
           <span>
-            Backup and restore
-            <div className="muted">Save a copy of your records or restore a backup</div>
+            
+            {t("Backup and restore")}
+            <div className="muted">{t("Save a copy of your records or restore a backup")}</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
         <button type="button" className="row-btn" onClick={onOpenReports}>
           <span>
-            Export CSV
-            <div className="muted">Export business tables for Excel or Sheets</div>
+            
+            {t("Export CSV")}
+            <div className="muted">{t("Export business tables for Excel or Sheets")}</div>
           </span>
           <span className="muted" style={{ fontSize: 18 }}>›</span>
         </button>
         <div className="row-btn static">
-          <span>Ate Anne</span>
-          <span className="muted">Version 1.2.0</span>
+          <span>{t("Ate Anne")}</span>
+          <span className="muted">{t("Version 1.3.0")}</span>
         </div>
       </div>
     </div>

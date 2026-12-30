@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
+import { formatCentavos } from "./Ui";
 import type { CorrectionResult } from "../ipc/corrections";
-import { formatCentavos, KV, Note, SectionLabel } from "./Ui";
+import { useI18n } from "../i18n";
+import { formatQty } from "../utils/units";
 
 export function CorrectionPreviewBox({
   preview,
@@ -9,65 +11,77 @@ export function CorrectionPreviewBox({
   preview: CorrectionResult;
   currency: string;
 }) {
-  const boxRef = useRef<HTMLDivElement | null>(null);
+  const { t } = useI18n();
+  const boxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     boxRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [preview]);
 
+  const hasAccountChanges = preview.accountChanges.length > 0;
+  const hasStockChanges = preview.stockChanges.length > 0;
+  const hasUtangChange =
+    preview.saleBalanceBefore !== undefined &&
+    preview.saleBalanceAfter !== undefined &&
+    preview.saleBalanceBefore !== preview.saleBalanceAfter;
+
   return (
-    <div
-      ref={boxRef}
-      data-testid="correction-preview"
-      style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}
-    >
-      {preview.warnings.map((w, i) => (
-        <Note key={i}>{w}</Note>
-      ))}
-
-      {preview.accountChanges.length > 0 ? (
-        <div className="card" style={{ padding: 12 }}>
-          <SectionLabel>Account balance changes</SectionLabel>
-          {preview.accountChanges.map((ac) => (
-            <KV
-              key={ac.accountId}
-              k={ac.accountName}
-              v={`${formatCentavos(ac.beforeCentavos, currency)} → ${formatCentavos(ac.afterCentavos, currency)} (${ac.deltaCentavos >= 0 ? "+" : ""}${formatCentavos(ac.deltaCentavos, currency)})`}
-              strong
-            />
-          ))}
+    <div ref={boxRef} data-testid="correction-preview" style={{ marginTop: 10, marginBottom: 10 }}>
+      {!hasAccountChanges && !hasStockChanges && !hasUtangChange ? (
+        <div className="card">
+          <div className="muted">{t("No balance or stock amounts will change.")}</div>
         </div>
       ) : null}
 
-      {preview.stockChanges.length > 0 ? (
-        <div className="card" style={{ padding: 12 }}>
-          <SectionLabel>Stock changes</SectionLabel>
-          {preview.stockChanges.map((sc) => (
-            <KV
-              key={sc.productId}
-              k={sc.productName}
-              v={`${sc.beforeQty} → ${sc.afterQty} (${sc.deltaQty >= 0 ? "+" : ""}${sc.deltaQty})`}
-              strong
-            />
-          ))}
+      {hasAccountChanges ? (
+        <div className="card" style={{ marginBottom: 8 }}>
+          <div className="section-label" style={{ marginTop: 0 }}>{t("ACCOUNT BALANCE CHANGES")}</div>
+          {preview.accountChanges.map((ac) => {
+            const sign = ac.deltaCentavos > 0 ? "+" : "";
+            return (
+              <div key={ac.accountId} className="kv-row">
+                <span>{ac.accountName}</span>
+                <strong>
+                  {formatCentavos(ac.beforeCentavos, currency)} → {formatCentavos(ac.afterCentavos, currency)} (
+                  {sign}
+                  {formatCentavos(ac.deltaCentavos, currency)})
+                </strong>
+              </div>
+            );
+          })}
         </div>
       ) : null}
 
-      {preview.saleBalanceBefore !== null && preview.saleBalanceAfter !== null ? (
-        <div className="card" style={{ padding: 12 }}>
-          <SectionLabel>Unpaid balance (utang)</SectionLabel>
-          <KV
-            k="Remaining balance"
-            v={`${formatCentavos(preview.saleBalanceBefore, currency)} → ${formatCentavos(preview.saleBalanceAfter, currency)}`}
-            strong
-          />
+      {hasStockChanges ? (
+        <div className="card" style={{ marginBottom: 8 }}>
+          <div className="section-label" style={{ marginTop: 0 }}>{t("STOCK CHANGES")}</div>
+          {preview.stockChanges.map((sc) => {
+            const sign = sc.deltaQty > 0 ? "+" : "";
+            const mode = sc.sellMode ?? "piece";
+            return (
+              <div key={sc.productId} className="kv-row">
+                <span>{sc.productName}</span>
+                <strong>
+                  {formatQty(sc.beforeQty, mode)} → {formatQty(sc.afterQty, mode)} ({sign}
+                  {formatQty(sc.deltaQty, mode)})
+                </strong>
+              </div>
+            );
+          })}
         </div>
       ) : null}
 
-      {preview.accountChanges.length === 0 &&
-      preview.stockChanges.length === 0 &&
-      (preview.saleBalanceBefore === null || preview.saleBalanceBefore === preview.saleBalanceAfter) ? (
-        <Note>No balance or stock amounts will change. Only details will be updated.</Note>
+      {hasUtangChange ? (
+        <div className="card">
+          <div className="section-label" style={{ marginTop: 0 }}>{t("UNPAID BALANCE (UTANG)")}</div>
+          <div className="kv-row">
+            <span>{t("Remaining balance")}</span>
+            <strong>
+              {formatCentavos(preview.saleBalanceBefore ?? 0, currency)} →{" "}
+              {formatCentavos(preview.saleBalanceAfter ?? 0, currency)}
+            </strong>
+          </div>
+        </div>
       ) : null}
     </div>
   );

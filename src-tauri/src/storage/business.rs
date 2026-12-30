@@ -26,6 +26,7 @@ pub struct BusinessSettings {
     pub business_id: i64,
     pub currency: String,
     pub low_stock_default: i64,
+    pub low_stock_kilo_default: i64,
     pub receipt_footer: String,
 }
 
@@ -97,7 +98,7 @@ pub fn find_business(conn: &Connection, business_id: i64) -> AppResult<Option<Bu
 
 pub fn get_business_settings(conn: &Connection, business_id: i64) -> AppResult<BusinessSettings> {
     conn.query_row(
-        "SELECT business_id, currency, low_stock_default, receipt_footer
+        "SELECT business_id, currency, low_stock_default, low_stock_kilo_default, receipt_footer
          FROM business_settings
          WHERE business_id = ?1",
         params![business_id],
@@ -106,7 +107,8 @@ pub fn get_business_settings(conn: &Connection, business_id: i64) -> AppResult<B
                 business_id: row.get(0)?,
                 currency: row.get(1)?,
                 low_stock_default: row.get(2)?,
-                receipt_footer: row.get(3)?,
+                low_stock_kilo_default: row.get(3)?,
+                receipt_footer: row.get(4)?,
             })
         },
     )

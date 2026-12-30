@@ -12,6 +12,7 @@ export interface AccountDeltaPreview {
 export interface StockDeltaPreview {
   productId: number;
   productName: string;
+  sellMode: "piece" | "kilo";
   beforeQty: number;
   afterQty: number;
   deltaQty: number;

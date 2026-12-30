@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 declare global {
@@ -59,12 +60,9 @@ export function Note({ children }: { children: ReactNode }) {
 }
 
 export function ErrorBanner({ message }: { message: string }) {
+  const { translateError } = useI18n();
   if (!message) return null;
-  return (
-    <div className="error-banner" role="alert">
-      {message}
-    </div>
-  );
+  return <div className="error-banner">{translateError(message)}</div>;
 }
 
 export function KV({ k, v, strong }: { k: string; v: string; strong?: boolean }) {

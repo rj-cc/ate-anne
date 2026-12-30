@@ -21,6 +21,7 @@ pub struct InventoryOverview {
     pub low_stock_count: i64,
     pub out_of_stock_count: i64,
     pub default_low_stock: i64,
+    pub default_low_stock_kilo: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,6 +40,8 @@ pub struct CreateProductInput {
     pub sku: Option<String>,
     pub category_name: Option<String>,
     pub unit: Option<String>,
+    #[serde(default)]
+    pub sell_mode: Option<String>,
     pub low_stock_threshold: Option<i64>,
     pub notes: Option<String>,
 }
@@ -53,6 +56,8 @@ pub struct UpdateProductInput {
     pub sku: Option<String>,
     pub category_name: Option<String>,
     pub unit: Option<String>,
+    #[serde(default)]
+    pub sell_mode: Option<String>,
     pub low_stock_threshold: Option<i64>,
     pub notes: Option<String>,
 }
@@ -84,7 +89,10 @@ pub struct AdjustStockInput {
 pub struct DamagedLostInput {
     pub business_id: i64,
     pub product_id: i64,
+    #[serde(default)]
     pub qty: i64,
+    #[serde(default)]
+    pub actual_qty: Option<i64>,
     pub reason: String,
     pub local_date: Option<String>,
 }
@@ -138,7 +146,12 @@ pub fn get_inventory_overview(
             if p.stock_qty == 0 {
                 out_count += 1;
             } else {
-                let threshold = p.low_stock_threshold.unwrap_or(settings.low_stock_default);
+                let fallback = if p.sell_mode == "kilo" {
+                    settings.low_stock_kilo_default
+                } else {
+                    settings.low_stock_default
+                };
+                let threshold = p.low_stock_threshold.unwrap_or(fallback);
                 if threshold > 0 && p.stock_qty <= threshold {
                     low_count += 1;
                 }
@@ -154,6 +167,7 @@ pub fn get_inventory_overview(
         low_stock_count: low_count,
         out_of_stock_count: out_count,
         default_low_stock: settings.low_stock_default,
+        default_low_stock_kilo: settings.low_stock_kilo_default,
     })
 }
 
@@ -194,17 +208,24 @@ pub fn create_product(conn: &mut Connection, input: CreateProductInput) -> AppRe
         None => None,
     };
 
+    let sell_mode = normalize_sell_mode(input.sell_mode.as_deref())?;
+    let unit_val = match clean_opt(input.unit) {
+        Some(u) => Some(u),
+        None if sell_mode == "kilo" => Some("kg".to_string()),
+        None => None,
+    };
     tx.execute(
         "INSERT INTO products (
-            business_id, name, sku, category_id, unit,
+            business_id, name, sku, category_id, unit, sell_mode,
             default_price_centavos, low_stock_threshold, notes
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             input.business_id,
             name,
             clean_opt(input.sku),
             category_id,
-            clean_opt(input.unit),
+            unit_val,
+            sell_mode,
             input.default_price_centavos,
             input.low_stock_threshold,
             clean_opt(input.notes),
@@ -250,16 +271,43 @@ pub fn update_product(conn: &mut Connection, input: UpdateProductInput) -> AppRe
         None => None,
     };
 
+    let next_sell_mode = match input.sell_mode.as_deref() {
+        Some(raw) => normalize_sell_mode(Some(raw))?,
+        None => existing.sell_mode.as_str(),
+    };
+    if next_sell_mode != existing.sell_mode {
+        let mov_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM stock_movements WHERE business_id = ?1 AND product_id = ?2",
+            params![input.business_id, input.product_id],
+            |r| r.get(0),
+        )?;
+        let sale_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM sale_items WHERE business_id = ?1 AND product_id = ?2",
+            params![input.business_id, input.product_id],
+            |r| r.get(0),
+        )?;
+        if mov_count > 0 || sale_count > 0 || existing.stock_qty > 0 {
+            return Err(AppError::Validation(
+                "Cannot change between piece and kilo once a product has stock or sales history. Create a new product instead.".into(),
+            ));
+        }
+    }
+    let unit_val = match clean_opt(input.unit) {
+        Some(u) => Some(u),
+        None if next_sell_mode == "kilo" => Some("kg".to_string()),
+        None => None,
+    };
     tx.execute(
         "UPDATE products
-         SET name = ?1, sku = ?2, category_id = ?3, unit = ?4,
-             default_price_centavos = ?5, low_stock_threshold = ?6, notes = ?7
-         WHERE business_id = ?8 AND id = ?9",
+         SET name = ?1, sku = ?2, category_id = ?3, unit = ?4, sell_mode = ?5,
+             default_price_centavos = ?6, low_stock_threshold = ?7, notes = ?8
+         WHERE business_id = ?9 AND id = ?10",
         params![
             name,
             clean_opt(input.sku),
             category_id,
-            clean_opt(input.unit),
+            unit_val,
+            next_sell_mode,
             input.default_price_centavos,
             input.low_stock_threshold,
             clean_opt(input.notes),
@@ -514,15 +562,10 @@ pub fn record_damaged_lost(
     conn: &mut Connection,
     input: DamagedLostInput,
 ) -> AppResult<ProductDetail> {
-    if input.qty <= 0 {
-        return Err(AppError::Validation(
-            "Damaged or lost quantity must be greater than zero.".into(),
-        ));
-    }
     let reason = input.reason.trim().to_string();
     if reason.is_empty() {
         return Err(AppError::Validation(
-            "Please enter a reason (e.g. broken, expired, missing).".into(),
+            "Please enter a reason (e.g. spoiled, trimmed/bones, weight loss).".into(),
         ));
     }
 
@@ -534,9 +577,33 @@ pub fn record_damaged_lost(
     let product = find_product(&tx, input.business_id, input.product_id)?
         .ok_or_else(|| AppError::NotFound("Product not found.".into()))?;
 
+    let qty_lost = match input.actual_qty {
+        Some(actual) => {
+            if actual < 0 {
+                return Err(AppError::Validation(
+                    "Actual stock on hand cannot be negative.".into(),
+                ));
+            }
+            if actual >= product.stock_qty {
+                return Err(AppError::Validation(
+                    "Actual weighed/counted stock must be less than current stock to record a loss.".into(),
+                ));
+            }
+            product.stock_qty - actual
+        }
+        None => {
+            if input.qty <= 0 {
+                return Err(AppError::Validation(
+                    "Lost quantity must be greater than zero.".into(),
+                ));
+            }
+            input.qty
+        }
+    };
+
     let removed_val =
-        remove_weighted_average_cost(product.stock_qty, product.stock_value_centavos, input.qty)?;
-    let new_qty = product.stock_qty - input.qty;
+        remove_weighted_average_cost(product.stock_qty, product.stock_value_centavos, qty_lost)?;
+    let new_qty = product.stock_qty - qty_lost;
     let new_value = product.stock_value_centavos - removed_val;
 
     tx.execute(
@@ -567,7 +634,7 @@ pub fn record_damaged_lost(
             business_id: input.business_id,
             product_id: input.product_id,
             movement_type: "damaged_lost",
-            qty_delta: -input.qty,
+            qty_delta: -qty_lost,
             value_delta_centavos: -removed_val,
             qty_before: product.stock_qty,
             qty_after: new_qty,
@@ -653,6 +720,8 @@ pub struct BatchProductItemInput {
     pub sku: Option<String>,
     pub category_name: Option<String>,
     pub unit: Option<String>,
+    #[serde(default)]
+    pub sell_mode: Option<String>,
     pub low_stock_threshold: Option<i64>,
     pub notes: Option<String>,
     pub qty: Option<i64>,
@@ -769,16 +838,23 @@ pub fn create_products_batch(
         let cost = item.total_cost_centavos.unwrap_or(0);
         tx.execute(
             "INSERT INTO products (
-                business_id, name, sku, category_id, unit,
+                business_id, name, sku, category_id, unit, sell_mode,
                 default_price_centavos, low_stock_threshold, notes,
                 stock_qty, stock_value_centavos, opening_done
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 input.business_id,
                 item.name.trim(),
                 clean_opt(item.sku.clone()),
                 category_id,
-                clean_opt(item.unit.clone()),
+                clean_opt(item.unit.clone()).or_else(|| {
+                    if item.sell_mode.as_deref() == Some("kilo") {
+                        Some("kg".to_string())
+                    } else {
+                        None
+                    }
+                }),
+                normalize_sell_mode(item.sell_mode.as_deref())?,
                 item.default_price_centavos,
                 item.low_stock_threshold,
                 clean_opt(item.notes.clone()),
@@ -889,4 +965,37 @@ pub fn create_products_batch(
         }
     }
     Ok(out)
+}
+
+/// Quick selling-price change from Inventory or New Sale.
+/// Affects only future sales; never changes stock quantity, average cost, or past receipts.
+pub fn update_product_price(
+    conn: &Connection,
+    business_id: i64,
+    product_id: i64,
+    default_price_centavos: Centavos,
+) -> AppResult<Product> {
+    if default_price_centavos < 0 {
+        return Err(AppError::Validation(
+            "Selling price cannot be negative.".into(),
+        ));
+    }
+    let _existing = find_product(conn, business_id, product_id)?
+        .ok_or_else(|| AppError::NotFound("Product not found.".into()))?;
+    conn.execute(
+        "UPDATE products SET default_price_centavos = ?1 WHERE business_id = ?2 AND id = ?3",
+        params![default_price_centavos, business_id, product_id],
+    )?;
+    find_product(conn, business_id, product_id)?
+        .ok_or_else(|| AppError::NotFound("Product not found after price update.".into()))
+}
+
+pub fn normalize_sell_mode(raw: Option<&str>) -> AppResult<&'static str> {
+    match raw.map(|s| s.trim().to_lowercase()).as_deref() {
+        None | Some("") | Some("piece") => Ok("piece"),
+        Some("kilo") => Ok("kilo"),
+        Some(other) => Err(AppError::Validation(format!(
+            "Invalid product unit mode '{other}'. Use 'piece' or 'kilo'."
+        ))),
+    }
 }

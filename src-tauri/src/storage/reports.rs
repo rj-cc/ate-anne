@@ -49,6 +49,7 @@ pub struct PeriodSalesRow {
 pub struct BestSellerRow {
     pub product_id: i64,
     pub product_name: String,
+    pub sell_mode: String,
     pub qty_sold: i64,
     pub revenue_centavos: Centavos,
     pub profit_centavos: Centavos,
@@ -178,24 +179,24 @@ pub fn query_dashboard_summary(
     let balances = crate::storage::business::list_accounts(conn, business_id)?;
     let total_balance_centavos = balances.iter().map(|a| a.balance_centavos).sum();
 
-    let default_threshold: i64 = conn
+    let (default_threshold, default_kilo_threshold): (i64, i64) = conn
         .query_row(
-            "SELECT low_stock_default FROM business_settings WHERE business_id = ?1",
+            "SELECT low_stock_default, low_stock_kilo_default FROM business_settings WHERE business_id = ?1",
             params![business_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?
-        .unwrap_or(5);
+        .unwrap_or((0, 0));
 
     let (out_of_stock_count, low_stock_count, inventory_value_centavos): (i64, i64, i64) = conn
         .query_row(
             "SELECT
                 COALESCE(SUM(CASE WHEN stock_qty <= 0 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN stock_qty > 0 AND stock_qty <= COALESCE(low_stock_threshold, ?2) THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN stock_qty > 0 AND stock_qty <= COALESCE(low_stock_threshold, CASE WHEN sell_mode = 'kilo' THEN ?3 ELSE ?2 END) THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(stock_value_centavos), 0)
              FROM products
              WHERE business_id = ?1 AND archived_at IS NULL AND deleted_at IS NULL",
-            params![business_id, default_threshold],
+            params![business_id, default_threshold, default_kilo_threshold],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
 
@@ -419,7 +420,7 @@ pub fn query_report_summary(
 
     // Best sellers (posted sales only)
     let mut bs_stmt = conn.prepare(
-        "SELECT si.product_id, p.name,
+        "SELECT si.product_id, p.name, p.sell_mode,
                 COALESCE(SUM(si.qty), 0),
                 COALESCE(SUM(si.line_total_centavos - si.discount_share_centavos), 0),
                 COALESCE(SUM((si.line_total_centavos - si.discount_share_centavos) - si.cogs_centavos), 0)
@@ -428,8 +429,8 @@ pub fn query_report_summary(
          JOIN products p ON p.business_id = si.business_id AND p.id = si.product_id
          WHERE s.business_id = ?1 AND s.status = 'posted'
            AND s.local_date >= ?2 AND s.local_date <= ?3
-         GROUP BY si.product_id, p.name
-         ORDER BY SUM(si.line_total_centavos - si.discount_share_centavos) DESC, SUM(si.qty) DESC
+         GROUP BY si.product_id, p.name, p.sell_mode
+         ORDER BY SUM(si.line_total_centavos - si.discount_share_centavos) DESC, COUNT(si.id) DESC
          LIMIT 20",
     )?;
     let best_sellers = bs_stmt
@@ -437,9 +438,10 @@ pub fn query_report_summary(
             Ok(BestSellerRow {
                 product_id: row.get(0)?,
                 product_name: row.get(1)?,
-                qty_sold: row.get(2)?,
-                revenue_centavos: row.get(3)?,
-                profit_centavos: row.get(4)?,
+                sell_mode: row.get(2)?,
+                qty_sold: row.get(3)?,
+                revenue_centavos: row.get(4)?,
+                profit_centavos: row.get(5)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

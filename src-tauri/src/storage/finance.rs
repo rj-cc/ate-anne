@@ -9,6 +9,7 @@ pub struct StockInLineDetail {
     pub id: i64,
     pub product_id: i64,
     pub product_name: String,
+    pub sell_mode: String,
     pub qty: i64,
     pub line_amount_centavos: Centavos,
     pub shipping_share_centavos: Centavos,
@@ -228,7 +229,7 @@ pub fn list_money_history(
                         'Sale'
                     )
                     WHEN 'stock_ins' THEN (
-                        SELECT 'Stock buy (' || COUNT(sl.id) || ' items, ' || COALESCE(SUM(sl.qty), 0) || ' pcs)'
+                        SELECT 'Stock buy (' || COUNT(sl.id) || ' products)'
                         FROM stock_in_lines sl
                         WHERE sl.business_id = m.business_id AND sl.stock_in_id = m.ref_id
                     )
@@ -321,7 +322,7 @@ pub fn find_stock_in_detail(
     };
 
     let mut stmt = conn.prepare(
-        "SELECT l.id, l.product_id, p.name, l.qty, l.line_amount_centavos,
+        "SELECT l.id, l.product_id, p.name, p.sell_mode, l.qty, l.line_amount_centavos,
                 l.shipping_share_centavos, l.landed_cost_centavos
          FROM stock_in_lines l
          JOIN products p ON p.business_id = l.business_id AND p.id = l.product_id
@@ -333,10 +334,11 @@ pub fn find_stock_in_detail(
             id: row.get(0)?,
             product_id: row.get(1)?,
             product_name: row.get(2)?,
-            qty: row.get(3)?,
-            line_amount_centavos: row.get(4)?,
-            shipping_share_centavos: row.get(5)?,
-            landed_cost_centavos: row.get(6)?,
+            sell_mode: row.get(3)?,
+            qty: row.get(4)?,
+            line_amount_centavos: row.get(5)?,
+            shipping_share_centavos: row.get(6)?,
+            landed_cost_centavos: row.get(7)?,
         })
     })?;
     for r in rows {

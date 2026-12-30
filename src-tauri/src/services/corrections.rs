@@ -1,4 +1,6 @@
-use crate::domain::costing::{allocate_pro_rata, remove_weighted_average_cost};
+use crate::domain::costing::{
+    allocate_pro_rata, compute_kilo_line_total, remove_weighted_average_cost,
+};
 use crate::domain::money::Centavos;
 use crate::error::{AppError, AppResult, InsufficientFundsDetails};
 use crate::services::finance::{
@@ -34,6 +36,7 @@ pub struct AccountDeltaPreview {
 pub struct StockDeltaPreview {
     pub product_id: i64,
     pub product_name: String,
+    pub sell_mode: String,
     pub before_qty: i64,
     pub after_qty: i64,
     pub delta_qty: i64,
@@ -91,20 +94,21 @@ fn snapshot_accounts(
 fn snapshot_products(
     conn: &Connection,
     business_id: i64,
-) -> AppResult<BTreeMap<i64, (String, i64)>> {
+) -> AppResult<BTreeMap<i64, (String, String, i64)>> {
     let mut stmt =
-        conn.prepare("SELECT id, name, stock_qty FROM products WHERE business_id = ?1")?;
+        conn.prepare("SELECT id, name, sell_mode, stock_qty FROM products WHERE business_id = ?1")?;
+    let mut map = BTreeMap::new();
     let rows = stmt.query_map(params![business_id], |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
         ))
     })?;
-    let mut map = BTreeMap::new();
     for r in rows {
-        let (id, name, qty) = r?;
-        map.insert(id, (name, qty));
+        let (id, name, sell_mode, qty) = r?;
+        map.insert(id, (name, sell_mode, qty));
     }
     Ok(map)
 }
@@ -158,17 +162,18 @@ fn check_final_balances_and_build_deltas(
 fn build_stock_deltas(
     conn: &Connection,
     business_id: i64,
-    before: &BTreeMap<i64, (String, i64)>,
+    before: &BTreeMap<i64, (String, String, i64)>,
 ) -> AppResult<Vec<StockDeltaPreview>> {
     let after = snapshot_products(conn, business_id)?;
     let mut out = Vec::new();
-    for (pid, (name, after_qty)) in &after {
-        let before_qty = before.get(pid).map(|x| x.1).unwrap_or(0);
+    for (pid, (name, sell_mode, after_qty)) in &after {
+        let before_qty = before.get(pid).map(|x| x.2).unwrap_or(0);
         let delta = *after_qty - before_qty;
         if delta != 0 {
             out.push(StockDeltaPreview {
                 product_id: *pid,
                 product_name: name.clone(),
+                sell_mode: sell_mode.clone(),
                 before_qty,
                 after_qty: *after_qty,
                 delta_qty: delta,
@@ -385,24 +390,54 @@ pub fn correct_sale(conn: &mut Connection, input: CorrectSaleInput) -> AppResult
         return Err(AppError::Validation("Discount cannot be negative.".into()));
     }
     let mut line_totals = Vec::with_capacity(repl.items.len());
+    let mut entered_flags = Vec::with_capacity(repl.items.len());
     let mut subtotal: i64 = 0;
     for item in &repl.items {
         if item.qty <= 0 {
-            return Err(AppError::Validation("Quantity must be at least 1.".into()));
+            return Err(AppError::Validation(
+                "Quantity must be greater than zero.".into(),
+            ));
         }
         if item.unit_price_centavos < 0 {
             return Err(AppError::Validation(
                 "Unit price cannot be negative.".into(),
             ));
         }
-        let lt = item
-            .unit_price_centavos
-            .checked_mul(item.qty)
-            .ok_or_else(|| AppError::Validation("Line total is too large.".into()))?;
+        let prod_mode: String = tx
+            .query_row(
+                "SELECT sell_mode FROM products WHERE business_id = ?1 AND id = ?2",
+                params![input.business_id, item.product_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound("One of the products was not found.".into()))?;
+        let by_amount = prod_mode == "kilo" && item.entered_by_amount.unwrap_or(false);
+        let lt = if prod_mode == "kilo" {
+            if by_amount {
+                let exact = item.line_total_centavos.ok_or_else(|| {
+                    AppError::Validation(
+                        "Exact amount is required when selling by peso amount.".into(),
+                    )
+                })?;
+                if exact < 0 {
+                    return Err(AppError::Validation(
+                        "Line total cannot be negative.".into(),
+                    ));
+                }
+                exact
+            } else {
+                compute_kilo_line_total(item.qty, item.unit_price_centavos)
+            }
+        } else {
+            item.unit_price_centavos
+                .checked_mul(item.qty)
+                .ok_or_else(|| AppError::Validation("Line total is too large.".into()))?
+        };
         subtotal = subtotal
             .checked_add(lt)
             .ok_or_else(|| AppError::Validation("Sale subtotal is too large.".into()))?;
         line_totals.push(lt);
+        entered_flags.push(by_amount);
     }
     if discount > subtotal {
         return Err(AppError::Validation(
@@ -628,11 +663,16 @@ pub fn correct_sale(conn: &mut Connection, input: CorrectSaleInput) -> AppResult
              WHERE business_id = ?3 AND id = ?4",
             params![next_qty, next_val, input.business_id, item.product_id],
         )?;
+        let by_amt = if prod.sell_mode == "kilo" && item.entered_by_amount.unwrap_or(false) {
+            1
+        } else {
+            0
+        };
         tx.execute(
             "INSERT INTO sale_items (
                 business_id, sale_id, product_id, qty, unit_price_centavos,
-                line_total_centavos, discount_share_centavos, cogs_centavos
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                line_total_centavos, discount_share_centavos, cogs_centavos, entered_by_amount
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 input.business_id,
                 new_sale_id,
@@ -642,6 +682,7 @@ pub fn correct_sale(conn: &mut Connection, input: CorrectSaleInput) -> AppResult
                 line_total,
                 disc_share,
                 cogs,
+                by_amt,
             ],
         )?;
         insert_stock_movement(

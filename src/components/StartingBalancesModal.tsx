@@ -3,6 +3,7 @@ import type { Account } from "../ipc/business";
 import { setStartingBalances } from "../ipc/finance";
 import { parseMoneyToCentavos } from "../ipc/inventory";
 import { ErrorBanner, ModalSheet, useSubmitLock } from "./Ui";
+import { useI18n } from "../i18n";
 
 export function StartingBalancesModal({
   businessId,
@@ -17,6 +18,7 @@ export function StartingBalancesModal({
   accounts: Account[];
   onDone: () => void;
 }) {
+  const { t } = useI18n();
   const [values, setValues] = useState<Record<number, string>>({});
   const [err, setErr] = useState("");
   const { busy, runLocked } = useSubmitLock();
@@ -29,7 +31,7 @@ export function StartingBalancesModal({
       if (!raw) continue;
       const c = parseMoneyToCentavos(raw);
       if (c === null || c < 0) {
-        setErr(`Enter a valid amount for ${acc.name}.`);
+        setErr(t("Enter a valid amount for {0}.", { "0": acc.name }));
         return;
       }
       if (c > 0) entries.push({ accountId: acc.id, amountCentavos: c });
@@ -43,15 +45,15 @@ export function StartingBalancesModal({
         await setStartingBalances({ businessId, entries });
         onDone();
       } catch (e) {
-        setErr(typeof e === "string" ? e : (e as { message?: string })?.message ?? "Could not save starting balances.");
+        setErr(typeof e === "string" ? e : (e as { message?: string })?.message ?? t("Could not save starting balances."));
       }
     });
   }
 
   return (
     <ModalSheet
-      title="Starting balances"
-      subtitle={`How much money does ${businessName} have now? Leave blank to start at 0.`}
+      title={t("Starting balances")}
+      subtitle={t("How much money does {0} have now? Leave blank to start at 0.", { "0": businessName })}
       onClose={onDone}
     >
       <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 10 }}>
@@ -76,7 +78,8 @@ export function StartingBalancesModal({
             disabled={busy}
             onClick={onDone}
           >
-            Skip (start at ₱0)
+            
+            {t("Skip (start at ₱0)")}
           </button>
           <button
             type="button"
@@ -85,7 +88,7 @@ export function StartingBalancesModal({
             disabled={busy}
             onClick={save}
           >
-            {busy ? "Saving..." : "Save balances"}
+            {busy ? t("Saving...") : t("Save balances")}
           </button>
         </div>
       </div>

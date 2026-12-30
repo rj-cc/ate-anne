@@ -14,6 +14,7 @@ import {
   type VoidBalanceWarning,
 } from "../../ipc/finance";
 import { centavosToInput, parseMoneyToCentavos } from "../../ipc/inventory";
+import { useI18n } from "../../i18n";
 
 const PRESET_CATEGORIES = ["Supplies", "Packaging", "Shipping", "Rent", "Utilities", "Other"];
 
@@ -28,6 +29,7 @@ export function ExpensesScreen({
   accounts: Account[];
   onMutated: () => void;
 }) {
+  const { t } = useI18n();
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const { busy, runLocked } = useSubmitLock();
   const [error, setError] = useState("");
@@ -73,7 +75,7 @@ export function ExpensesScreen({
     setModalErr("");
     const amt = parseMoneyToCentavos(amount);
     if (amt === null || amt <= 0) {
-      setModalErr("Enter an expense amount greater than zero.");
+      setModalErr(t("Enter an expense amount greater than zero."));
       return;
     }
     await runLocked(async () => {
@@ -139,7 +141,7 @@ export function ExpensesScreen({
     if (!editExp) return;
     setEErr("");
     const amt = parseMoneyToCentavos(eAmt);
-    if (amt === null || amt <= 0) { setEErr("Enter an amount greater than zero."); return; }
+    if (amt === null || amt <= 0) { setEErr(t("Enter an amount greater than zero.")); return; }
     await runLocked(async () => {
       try {
         const res = await correctExpense({
@@ -188,32 +190,33 @@ export function ExpensesScreen({
           setShowAdd(true);
         }}
       >
-        + Record business expense
+        
+        {t("+ Record business expense")}
       </button>
 
       <Note>
-        Business expenses lower net profit. Personal or household spending goes under Owner
-        withdrawals instead.
+        
+        {t("Business expenses lower net profit. Personal or household spending goes under Owner withdrawals instead.")}
       </Note>
       <ErrorBanner message={error} />
 
-      <SectionLabel>Total posted expenses</SectionLabel>
+      <SectionLabel>{t("Total posted expenses")}</SectionLabel>
       <div className="card" style={{ padding: 14 }}>
         <div style={{ fontSize: 22, fontWeight: 700 }}>{formatCentavos(postedTotal, currency)}</div>
       </div>
 
-      <SectionLabel>Expenses ({expenses.length})</SectionLabel>
+      <SectionLabel>{t("Expenses (")}{expenses.length})</SectionLabel>
       {expenses.length === 0 ? (
-        <Note>No business expenses recorded yet.</Note>
+        <Note>{t("No business expenses recorded yet.")}</Note>
       ) : (
         <div className="card">
           {expenses.map((ex) => (
             <div key={ex.id} className="row-btn static">
               <div>
                 <div style={{ fontWeight: 600 }}>
-                  {ex.category || "Expense"}
-                  {ex.source === "transfer_fee" ? " (transfer fee)" : ""}
-                  {ex.status === "voided" ? " · VOIDED" : ""}
+                  {ex.category || t("Expense")}
+                  {ex.source === "transfer_fee" ? t(" (transfer fee)") : ""}
+                  {ex.status === "voided" ? t(" · VOIDED") : ""}
                 </div>
                 <div className="muted">
                   {ex.localDate} · {ex.accountName}
@@ -225,10 +228,12 @@ export function ExpensesScreen({
                 {ex.status === "posted" && ex.source === "manual" ? (
                   <>
                     <button type="button" className="chip" disabled={busy} onClick={() => openCorrect(ex)}>
-                      Correct
+                      
+                      {t("Correct")}
                     </button>
                     <button type="button" className="chip" disabled={busy} onClick={() => void openVoid(ex.id)}>
-                      Void
+                      
+                      {t("Void")}
                     </button>
                   </>
                 ) : null}
@@ -239,9 +244,9 @@ export function ExpensesScreen({
       )}
 
       {showAdd ? (
-        <ModalSheet title="Record business expense" onClose={() => setShowAdd(false)}>
+        <ModalSheet title={t("Record business expense")} onClose={() => setShowAdd(false)}>
           <form onSubmit={(e) => void handleAdd(e)}>
-            <div className="field-label">Category</div>
+            <div className="field-label">{t("Category")}</div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
               {PRESET_CATEGORIES.map((c) => (
                 <button
@@ -250,16 +255,18 @@ export function ExpensesScreen({
                   className={category === c ? "chip active" : "chip"}
                   onClick={() => setCategory(c)}
                 >
-                  {c}
+                  {t(c)}
                 </button>
               ))}
             </div>
             <label className="field-label">
-              Amount ({currency})
+              
+              {t("Amount (")}{currency})
               <input className="field-input" type="number" min={0} step="0.01" inputMode="decimal" value={amount} autoFocus onChange={(e) => setAmount(e.target.value)} />
             </label>
             <label className="field-label">
-              Paid from account
+              
+              {t("Paid from account")}
               <select className="field-input" value={accountId} onChange={(e) => setAccountId(Number(e.target.value))}>
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -269,59 +276,60 @@ export function ExpensesScreen({
               </select>
             </label>
             <label className="field-label">
-              Description (optional)
-              <input className="field-input" value={description} placeholder="e.g. Packaging pouches" onChange={(e) => setDescription(e.target.value)} />
+              
+              {t("Description (optional)")}
+              <input className="field-input" value={description} placeholder={t("e.g. Packaging pouches")} onChange={(e) => setDescription(e.target.value)} />
             </label>
             <ErrorBanner message={modalErr} />
             <div className="row-actions">
-              <button type="button" className="big-btn" onClick={() => setShowAdd(false)} disabled={busy}>Cancel</button>
-              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? "Saving..." : "Save expense"}</button>
+              <button type="button" className="big-btn" onClick={() => setShowAdd(false)} disabled={busy}>{t("Cancel")}</button>
+              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? t("Saving...") : t("Save expense")}</button>
             </div>
           </form>
         </ModalSheet>
       ) : null}
 
       {editExp ? (
-        <ModalSheet title="Correct expense" subtitle="Preview balance changes before saving." onClose={() => setEditExp(null)}>
+        <ModalSheet title={t("Correct expense")} subtitle={t("Preview balance changes before saving.")} onClose={() => setEditExp(null)}>
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
             <ErrorBanner message={eErr} />
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               {PRESET_CATEGORIES.map((c) => (
-                <button key={c} type="button" className={eCat === c ? "chip active" : "chip"} onClick={() => { setECat(c); setEPreview(null); }}>{c}</button>
+                <button key={c} type="button" className={eCat === c ? "chip active" : "chip"} onClick={() => { setECat(c); setEPreview(null); }}>{t(c)}</button>
               ))}
             </div>
             <label className="field-label">
-              <span>Amount ({currency})</span>
+              <span>{t("Amount (")}{currency})</span>
               <input className="field-input" inputMode="decimal" value={eAmt} onChange={(e) => { setEAmt(e.target.value); setEPreview(null); }} />
             </label>
             <label className="field-label">
-              <span>Paid from</span>
+              <span>{t("Paid from")}</span>
               <select className="field-input" value={eAcct} onChange={(e) => { setEAcct(Number(e.target.value)); setEPreview(null); }}>
                 {!accounts.some((a) => a.id === eAcct) ? (
-                  <option value={eAcct}>{editExp.accountName} (archived)</option>
+                  <option value={eAcct}>{editExp.accountName}  {t("(archived)")}</option>
                 ) : null}
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </label>
             <label className="field-label">
-              <span>Date</span>
+              <span>{t("Date")}</span>
               <input type="date" className="field-input" value={eDate} onChange={(e) => { setEDate(e.target.value); setEPreview(null); }} />
             </label>
             <label className="field-label">
-              <span>Description</span>
+              <span>{t("Description")}</span>
               <input className="field-input" value={eDesc} onChange={(e) => { setEDesc(e.target.value); setEPreview(null); }} />
             </label>
             <label className="field-label">
-              <span>Reason (optional)</span>
+              <span>{t("Reason (optional)")}</span>
               <input className="field-input" value={eReason} onChange={(e) => setEReason(e.target.value)} />
             </label>
             {ePreview ? <CorrectionPreviewBox preview={ePreview} currency={currency} /> : null}
             <div className="row-actions">
-              <button type="button" className="big-btn" disabled={busy} onClick={() => setEditExp(null)}>Cancel</button>
+              <button type="button" className="big-btn" disabled={busy} onClick={() => setEditExp(null)}>{t("Cancel")}</button>
               {!ePreview ? (
-                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrect(true)}>{busy ? "Checking..." : "Preview changes"}</button>
+                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrect(true)}>{busy ? t("Checking...") : t("Preview changes")}</button>
               ) : (
-                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrect(false)}>{busy ? "Saving..." : "Save correction"}</button>
+                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrect(false)}>{busy ? t("Saving...") : t("Save correction")}</button>
               )}
             </div>
           </div>
@@ -329,16 +337,16 @@ export function ExpensesScreen({
       ) : null}
 
       {voidId !== null ? (
-        <ModalSheet title="Void this expense?" subtitle="This returns the amount to the paying account." onClose={() => setVoidId(null)}>
+        <ModalSheet title={t("Void this expense?")} subtitle={t("This returns the amount to the paying account.")} onClose={() => setVoidId(null)}>
           {voidWarns.length > 0 ? (
             <div className="warn-banner" style={{ marginTop: 10 }}>
-              <strong>Heads up:</strong> Voiding will make{" "}
-              {voidWarns.map((w) => `${w.accountName} negative (${formatCentavos(w.afterBalanceCentavos, currency)})`).join(", ")}.
+              <strong>{t("Heads up:")}</strong>  {t("Voiding will make")}{" "}
+              {voidWarns.map((w) => {t("{0} negative ({1})", { "0": w.accountName, "1": formatCentavos(w.afterBalanceCentavos, currency) })}).join(", ")}.
             </div>
           ) : null}
           <div className="row-actions" style={{ marginTop: 14 }}>
-            <button type="button" className="big-btn" disabled={busy} onClick={() => setVoidId(null)}>Cancel</button>
-            <button type="button" className="big-btn danger" disabled={busy} onClick={() => void confirmVoid()}>{busy ? "Voiding..." : "Confirm void"}</button>
+            <button type="button" className="big-btn" disabled={busy} onClick={() => setVoidId(null)}>{t("Cancel")}</button>
+            <button type="button" className="big-btn danger" disabled={busy} onClick={() => void confirmVoid()}>{busy ? t("Voiding...") : t("Confirm void")}</button>
           </div>
         </ModalSheet>
       ) : null}

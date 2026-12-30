@@ -584,25 +584,214 @@ async function main() {
   await cdp.waitForText("₱500");
   console.log("  [13b] Product import & Insufficient funds inline Add capital verified");
 
-  // Switch back to Kanto Mart for visual pass
+
+  // 14. v1.3.0: Per-kilo products, sell by peso amount (₱100 @ ₱56/kg = 1.786 kg), sell by weight, no-op correction, quick price, spoilage, and Filipino language switch
   await cdp.clickButton("Corner Cafe ▾");
   await cdp.clickButton("Kanto Mart");
   await cdp.waitForText("Kanto Mart ▾");
+  await cdp.clickButton("Inventory");
+  await cdp.clickButton("+ Add product");
+  await cdp.waitForText("How is this sold?");
+  await cdp.clickButton("By kilo (kg)");
+  await cdp.setInputByLabel("Product name", "Sinandomeng Rice");
+  await cdp.setInputByLabel("Selling price per kilo", "56");
+  await cdp.setInputByLabel("Quantity (kg)", "10");
+  await cdp.eval(`(function(){
+    const inp = Array.from(document.querySelectorAll('.modal-sheet label')).find(l => l.innerText.includes('Cost'))?.querySelector('input');
+    if (inp) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, '45');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  })()`);
+  await cdp.clickButton("Save & add another");
+  await cdp.waitForText('Added "Sinandomeng Rice"');
 
+  await cdp.setInputByLabel("Product name", "Pork Liempo");
+  await cdp.setInputByLabel("Selling price per kilo", "320");
+  await cdp.setInputByLabel("Quantity (kg)", "5");
+  await cdp.eval(`(function(){
+    const inp = Array.from(document.querySelectorAll('.modal-sheet label')).find(l => l.innerText.includes('Cost'))?.querySelector('input');
+    if (inp) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, '260');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  })()`);
+  await cdp.clickButton("Save");
+  await cdp.waitForText("Sinandomeng Rice");
+  await cdp.waitForText("10.000 kg");
+
+  // Sell Sinandomeng Rice by peso amount: ₱100 @ ₱56/kg = 1.786 kg, exact ₱100
+  await cdp.clickButton("Sales");
+  await cdp.clickButton("+ Record a sale");
+  await cdp.waitForText("Sinandomeng Rice");
+  await cdp.clickTile("Sinandomeng Rice");
+  await cdp.waitForText("Sell by amount (₱)");
+  await cdp.clickButton("Sell by amount (₱)");
+  await cdp.clickButton("₱100");
+  await cdp.waitForText("1.786 kg");
+  await cdp.screenshot("v130-kilo-sale-412-light.png");
+  await cdp.clickButton("Add to sale");
+
+  // Also add Pork Liempo by weight: 0.35 kg @ ₱320/kg = ₱112
+  await cdp.clickTile("Pork Liempo");
+  await cdp.waitForText("Weight (kg)");
+  await cdp.setInputByLabel("Weight (kg)", "0.35");
+  await cdp.waitForText("₱112");
+  await cdp.clickButton("Add to sale");
+  await cdp.clickButton("Checkout");
+  await cdp.waitForText("₱212");
+  await cdp.clickButton("Save & view receipt");
+  const kiloRecText = await cdp.waitForText("1.786 kg");
+  assert.ok(kiloRecText.includes("0.350 kg"), "Receipt must show 0.350 kg");
+  assert.ok(kiloRecText.includes("₱212"), "Receipt total must be exact ₱212");
+
+  // No-op correction on mixed peso-mode + weight-mode kilo sale must change nothing
+  await cdp.clickButton("Correct sale");
+  await cdp.waitForText("Review & preview correction");
+  await cdp.clickButton("Review & preview correction");
+  await cdp.waitForText("Preview changes");
+  await cdp.clickButton("Preview changes");
+  await cdp.waitForText("No balance or stock amounts will change");
+  await cdp.clickButton("Save correction");
+  await cdp.waitForText("₱212");
+  console.log("  [14a] Per-kilo peso-mode (1.786 kg = ₱100), weight-mode (0.350 kg = ₱112), and no-op correction verified");
+
+  // Quick price change from Inventory
+  await cdp.clickButton("Inventory");
+  await cdp.waitForText("Sinandomeng Rice");
+  await cdp.eval(`(function(){
+    const rows = Array.from(document.querySelectorAll('.row-btn'));
+    const riceRow = rows.find(r => r.innerText.includes('Sinandomeng Rice'));
+    const btn = riceRow && Array.from(riceRow.querySelectorAll('button')).find(b => b.innerText.trim() === 'Price');
+    if (btn) btn.click();
+  })()`);
+  await cdp.waitForText("Change selling price");
+  await cdp.setInputByLabel("New selling price", "60");
+  await cdp.clickButton("Update price");
+  await cdp.waitForText("₱60/kg");
+
+  // Spoilage by actual weighed amount on Pork Liempo (4.650 kg -> actual 4.500 kg)
+  await cdp.clickButton("Pork Liempo");
+  await cdp.waitForText("Spoilage / shrinkage / lost");
+  await cdp.clickButton("Spoilage / shrinkage / lost");
+  await cdp.clickButton("By actual weighed amount");
+  await cdp.setInputByLabel("Actual weight on hand (kg)", "4.5");
+  await cdp.clickButton("Trimmed / bones");
+  await cdp.clickButton("Record loss");
+  await cdp.waitForText("4.500 kg");
+  console.log("  [14b] Quick price edit & spoilage by actual weighed amount verified");
+
+  // Language switch to Filipino and back to English
+  await cdp.clickButton("More");
+  await cdp.waitForText("Filipino");
+  await cdp.clickButton("Filipino");
+  const filText = await cdp.waitForText("Tahanan");
+  assert.ok(filText.includes("Benta") && filText.includes("Paninda"), "Bottom nav must switch to Filipino");
+  await cdp.screenshot("v130-filipino-412-light.png");
+  await cdp.clickButton("English");
+  await cdp.waitForText("Dashboard");
+  console.log("  [14c] English / Filipino language switch verified");
+
+  // 15. Filipino mode through the main flows, with screenshots at 412px and 360px
+  await cdp.clickButton("Filipino");
+  await cdp.waitForText("Tahanan");
+  const englishLeft = async (where) => {
+    const txt = await cdp.eval("document.body.innerText");
+    const bad = ["Today's sales", "This month", "Money received", "Still owed", "Backup reminder", "Balances", "Latest sales",
+      "Checkout", "Search product", "Pending payments", "Record a sale", "Appearance", "Theme", "Receipt footer",
+      "Low-stock warning", "Settings", "Dashboard", "Inventory", "Reports", "Sales", "New sale", "Add product", "Stock in",
+      "Save", "Cancel", "Delete", "Edit", "Amount", "Quantity", "Total", "Customer", "Change", "Paid", "Date"];
+    const lines = txt.split("\n").map((l) => l.trim());
+    const hits = bad.filter((b) => lines.some((l) => l === b || l.startsWith(b + ":")));
+    if (hits.length) throw new Error("English left on " + where + " in Filipino mode: " + hits.join(", ") + "\\n" + txt);
+  };
+  await cdp.clickButton("Tahanan");
+  await cdp.waitForText("Benta ngayong araw");
+  await englishLeft("Dashboard");
+  await cdp.screenshot("v130-fil-dashboard-412.png");
+  await cdp.setViewport(360, 780);
+  await cdp.screenshot("v130-fil-dashboard-360.png");
+  await cdp.setViewport(412, 860);
+
+  await cdp.clickButton("Bagong benta");
+  await cdp.waitForText("Pindutin ang paninda");
+  await cdp.clickTile("Sinandomeng Rice");
+  await cdp.waitForText("Ayon sa halaga");
+  await cdp.clickButton("Ayon sa halaga");
+  await cdp.clickButton("₱100");
+  await cdp.waitForText("1.667 kg");
+  await cdp.screenshot("v130-fil-kilo-sale-412.png");
+  await cdp.clickButton("Idagdag sa benta");
+  await cdp.clickTile("Cold Brew Bottle");
+  await englishLeft("New sale");
+  await cdp.clickButton("Bayaran");
+  await cdp.waitForText("I-save at tingnan ang resibo");
+  await englishLeft("Checkout");
+  await cdp.screenshot("v130-fil-checkout-412.png");
+  await cdp.setViewport(360, 780);
+  await cdp.screenshot("v130-fil-checkout-360.png");
+  await cdp.setViewport(412, 860);
+  await cdp.clickButton("Benta");
+  try { await cdp.waitForText("Manatili", 2000); await cdp.clickButton("Itabi muna ang draft at umalis"); } catch {}
+
+  await cdp.clickButton("Benta");
+  await cdp.waitForText("Mga utang");
+  await cdp.clickButton("Mga utang");
+  await cdp.waitForText("suki");
+  await englishLeft("Pending payments");
+  await cdp.screenshot("v130-fil-pending-412.png");
+  await cdp.setViewport(360, 780);
+  await cdp.screenshot("v130-fil-pending-360.png");
+  await cdp.setViewport(412, 860);
+
+  await cdp.clickButton("Paninda");
+  await cdp.waitForText("Sinandomeng Rice");
+  await englishLeft("Inventory");
+  await cdp.screenshot("v130-fil-inventory-412.png");
+
+  await cdp.clickButton("Iba pa");
+  await cdp.waitForText("Mga setting");
+  await cdp.clickButton("Mga setting");
+  await cdp.waitForText("Tema");
+  await englishLeft("Settings");
+  await cdp.screenshot("v130-fil-settings-412.png");
+  await cdp.setViewport(360, 780);
+  await cdp.screenshot("v130-fil-settings-360.png");
+  await cdp.setViewport(412, 860);
+  await cdp.clickButton("Tahanan");
+  await sleep(300);
+  const draftOpen = await cdp.eval("document.body.innerText.includes('Discard sale') || document.body.innerText.includes('Burahin ang benta')");
+  if (draftOpen) {
+    await cdp.eval("(function(){ const b = Array.from(document.querySelectorAll('button')).find(el => /Discard sale|Burahin ang benta/.test(el.innerText)); if (b) b.click(); return !!b; })()");
+    await sleep(250);
+  }
+  await cdp.clickButton("Iba pa");
+  await cdp.clickButton("English");
+  await cdp.waitForText("Dashboard");
+  console.log("  [15] Filipino mode verified on Dashboard, New sale, kilo sheet, checkout, pending payments, inventory, and settings");
+
+  // Switch back to Kanto Mart for visual pass
   // Visual pass: 360px & 412px light & dark mode screenshots
   if (shotsDir) {
     await cdp.clickButton("Dashboard");
+    await sleep(300);
+    if (await cdp.eval("document.body.innerText.includes('Discard sale')")) {
+      await cdp.clickButton("Discard sale");
+      await sleep(250);
+      await cdp.clickButton("Dashboard");
+    }
     await cdp.waitForText("Today's sales");
     await cdp.setViewport(360, 780);
     await cdp.screenshot("dashboard-360-light.png");
 
     await cdp.clickButton("More");
     await cdp.clickButton("Business Settings");
-    const settingsText = await cdp.waitForText("Version 1.2.0");
+    const settingsText = await cdp.waitForText("Version 1.3.0");
     assert.ok(!settingsText.includes("Phase "), "Settings screen must not show Phase badges");
     await cdp.clickButton("Dark");
     await sleep(200);
     await cdp.clickButton("Dashboard");
+    await sleep(300);
     await cdp.waitForText("Today's sales");
     await cdp.screenshot("dashboard-360-dark.png");
     await cdp.clickButton("Sales");
@@ -610,6 +799,11 @@ async function main() {
     await cdp.waitForText("Cold Brew Bottle");
     await cdp.screenshot("quick-checkout-360-dark.png");
     await cdp.clickButton("Dashboard");
+    await sleep(300);
+    if (await cdp.eval("document.body.innerText.includes('Discard sale')")) {
+      await cdp.clickButton("Discard sale");
+      await sleep(250);
+    }
     await cdp.waitForText("Today's sales");
     await cdp.setViewport(412, 860);
     await cdp.screenshot("dashboard-412-dark.png");
@@ -621,7 +815,7 @@ async function main() {
     await cdp.waitForText("Keep a copy of your books");
     await cdp.screenshot("backup-412-dark.png");
     await cdp.clickButton("More");
-    await cdp.waitForText("Version 1.2.0");
+    await cdp.waitForText("Version 1.3.0");
     await cdp.screenshot("more-412-dark.png");
     await cdp.clickButton("Kanto Mart ▾");
     await cdp.waitForText("Choose a business");
@@ -641,7 +835,7 @@ async function main() {
     await cdp.screenshot("welcome-412-light.png");
     await cdp.clickButton("Kanto Mart");
     await cdp.clickButton("More");
-    await cdp.waitForText("Version 1.2.0");
+    await cdp.waitForText("Version 1.3.0");
     await cdp.screenshot("more-412-light.png");
     console.log("  [Visual pass] Captured light & dark screenshots at 360px and 412px");
   }

@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBanner, KV, SectionLabel, formatCentavos, formatDeduction, useSubmitLock } from "../../components/Ui";
 import { extractErrorMessage, type BusinessDetail } from "../../ipc/business";
@@ -52,6 +53,7 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
   const [[fromDate, toDate], setRange] = useState<[string, string]>(() =>
     rangeForPreset("month"),
   );
+  const { t } = useI18n();
   const [summary, setSummary] = useState<ReportSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -143,14 +145,14 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
             className={preset === p ? "chip active" : "chip"}
             onClick={() => selectPreset(p)}
           >
-            {label}
+            {t(label)}
           </button>
         ))}
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
         <div>
-          <label className="field-label">From</label>
+          <label className="field-label">{t("From")}</label>
           <input
             type="date"
             className="field-input"
@@ -159,7 +161,7 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
           />
         </div>
         <div>
-          <label className="field-label">To</label>
+          <label className="field-label">{t("To")}</label>
           <input
             type="date"
             className="field-input"
@@ -171,36 +173,36 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
 
       {loading ? (
         <div className="card" style={{ padding: 16 }}>
-          <div className="muted">Loading report...</div>
+          <div className="muted">{t("Loading report...")}</div>
         </div>
       ) : summary ? (
         <>
           <div>
-            <SectionLabel>Profit summary</SectionLabel>
+            <SectionLabel>{t("Profit summary")}</SectionLabel>
             <div className="card">
               <KV
-                k={`Sales (${summary.salesCount})`}
+                k={t("Sales ({0})", { "0": summary.salesCount })}
                 v={formatCentavos(summary.salesTotalCentavos, currency)}
               />
               <KV
-                k="Cost of goods sold"
+                k={t("Cost of goods sold")}
                 v={formatDeduction(summary.cogsCentavos, currency)}
               />
               <KV
-                k="Gross profit"
+                k={t("Gross profit")}
                 v={formatCentavos(summary.grossProfitCentavos, currency)}
                 strong
               />
               <KV
-                k="Business expenses"
+                k={t("Business expenses")}
                 v={formatDeduction(summary.expensesCentavos, currency)}
               />
               <KV
-                k="Damaged / lost"
+                k={t("Damaged / lost")}
                 v={formatDeduction(summary.damagedLostCentavos, currency)}
               />
               <KV
-                k="Net profit (Tubo)"
+                k={t("Net profit (Tubo)")}
                 v={formatCentavos(summary.netProfitCentavos, currency)}
                 strong
               />
@@ -208,11 +210,12 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
           </div>
 
           <div>
-            <SectionLabel>Sales by payment method (net of sukli)</SectionLabel>
+            <SectionLabel>{t("Sales by payment method (net of sukli)")}</SectionLabel>
             <div className="card">
               {summary.salesByPaymentMethod.length === 0 ? (
                 <div style={{ padding: 14 }} className="muted">
-                  No sales in this period.
+                  
+                  {t("No sales in this period.")}
                 </div>
               ) : (
                 summary.salesByPaymentMethod.map((pm) => (
@@ -221,7 +224,8 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
                       <div style={{ fontWeight: 600 }}>{pm.accountName}</div>
                       {pm.changeOutCentavos > 0 ? (
                         <div className="muted" style={{ fontSize: 11 }}>
-                          In {formatCentavos(pm.paymentInCentavos, currency)} · Sukli −
+                          
+                          {t("In")} {formatCentavos(pm.paymentInCentavos, currency)}  {t("· Sukli −")}
                           {formatCentavos(pm.changeOutCentavos, currency)}
                         </div>
                       ) : null}
@@ -236,11 +240,12 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
           </div>
 
           <div>
-            <SectionLabel>Best sellers</SectionLabel>
+            <SectionLabel>{t("Best sellers")}</SectionLabel>
             <div className="card">
               {summary.bestSellers.length === 0 ? (
                 <div style={{ padding: 14 }} className="muted">
-                  No items sold in this period.
+                  
+                  {t("No items sold in this period.")}
                 </div>
               ) : (
                 summary.bestSellers.map((bs) => (
@@ -248,7 +253,7 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
                     <div>
                       <div style={{ fontWeight: 600 }}>{bs.productName}</div>
                       <div className="muted" style={{ fontSize: 12 }}>
-                        {bs.qtySold} sold · Profit {formatCentavos(bs.profitCentavos, currency)}
+                        {bs.qtySold}  {t("sold · Profit")} {formatCentavos(bs.profitCentavos, currency)}
                       </div>
                     </div>
                     <span style={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
@@ -269,28 +274,31 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
                 marginBottom: 6,
               }}
             >
-              <SectionLabel>Sales breakdown</SectionLabel>
+              <SectionLabel>{t("Sales breakdown")}</SectionLabel>
               <div style={{ display: "flex", gap: 6 }}>
                 <button
                   type="button"
                   className={breakdownMode === "daily" ? "chip active" : "chip"}
                   onClick={() => setBreakdownMode("daily")}
                 >
-                  Daily
+                  
+                  {t("Daily")}
                 </button>
                 <button
                   type="button"
                   className={breakdownMode === "monthly" ? "chip active" : "chip"}
                   onClick={() => setBreakdownMode("monthly")}
                 >
-                  Monthly
+                  
+                  {t("Monthly")}
                 </button>
               </div>
             </div>
             <div className="card">
               {breakdownRows.length === 0 ? (
                 <div style={{ padding: 14 }} className="muted">
-                  No sales in this period.
+                  
+                  {t("No sales in this period.")}
                 </div>
               ) : (
                 breakdownRows.map((r) => (
@@ -298,7 +306,7 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
                     <div>
                       <div style={{ fontWeight: 600 }}>{r.label}</div>
                       <div className="muted" style={{ fontSize: 12 }}>
-                        {r.count} sale{r.count === 1 ? "" : "s"} · Gross profit{" "}
+                        {t(r.count === 1 ? "{0} sale" : "{0} sales", { "0": r.count })} {t("· Gross profit")}{" "}
                         {formatCentavos(r.grossProfitCentavos, currency)}
                       </div>
                     </div>
@@ -312,25 +320,25 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
           </div>
 
           <div>
-            <SectionLabel>Other cash flows (separate from profit)</SectionLabel>
+            <SectionLabel>{t("Other cash flows (separate from profit)")}</SectionLabel>
             <div className="card">
-              <KV k="Stock buys" v={formatCentavos(summary.stockBuysCentavos, currency)} />
-              <KV k="Money received from sales" v={formatCentavos(summary.receivedCentavos, currency)} />
-              <KV k="Credit (utang) sales" v={formatCentavos(summary.creditSalesCentavos, currency)} />
-              <KV k="Still owed on these credit sales" v={formatCentavos(summary.creditUnpaidCentavos, currency)} strong />
+              <KV k={t("Stock buys")} v={formatCentavos(summary.stockBuysCentavos, currency)} />
+              <KV k={t("Money received from sales")} v={formatCentavos(summary.receivedCentavos, currency)} />
+              <KV k={t("Credit (utang) sales")} v={formatCentavos(summary.creditSalesCentavos, currency)} />
+              <KV k={t("Still owed on these credit sales")} v={formatCentavos(summary.creditUnpaidCentavos, currency)} strong />
               <KV
-                k="Owner withdrawals"
+                k={t("Owner withdrawals")}
                 v={formatCentavos(summary.ownerWithdrawalsCentavos, currency)}
               />
               <KV
-                k="Owner contributions"
+                k={t("Owner contributions")}
                 v={formatCentavos(summary.ownerContributionsCentavos, currency)}
               />
               <KV
                 k={
                   summary.transferFeesCentavos > 0
-                    ? `Transfers (fees ${formatCentavos(summary.transferFeesCentavos, currency)} in expenses)`
-                    : "Transfers between accounts"
+                    ? t("Transfers (fees {0} in expenses)", { "0": formatCentavos(summary.transferFeesCentavos, currency) })
+                    : t("Transfers between accounts")
                 }
                 v={formatCentavos(summary.transfersTotalCentavos, currency)}
               />
@@ -338,7 +346,7 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
           </div>
 
           <div>
-            <SectionLabel>Export CSV for Excel or Sheets</SectionLabel>
+            <SectionLabel>{t("Export CSV for Excel or Sheets")}</SectionLabel>
             <div className="card" style={{ padding: 14, display: "grid", gap: 10 }}>
               <select
                 className="field-input"
@@ -350,7 +358,7 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
               >
                 {DATASETS.map(([val, label]) => (
                   <option key={val} value={val}>
-                    {label}
+                    {t(label)}
                   </option>
                 ))}
               </select>
@@ -360,25 +368,25 @@ export function ReportsScreen({ detail }: ReportsScreenProps) {
                 disabled={exporting}
                 onClick={handleExport}
               >
-                {exporting ? "Exporting..." : "Export CSV"}
+                {exporting ? t("Exporting...") : t("Export CSV")}
               </button>
               {exportResult ? (
                 <div className="note-box" style={{ display: "grid", gap: 6 }}>
                   {exportResult.cancelled ? (
-                    <div style={{ fontWeight: 600 }}>Export cancelled.</div>
+                    <div style={{ fontWeight: 600 }}>{t("Export cancelled.")}</div>
                   ) : (
                     <>
                       <div style={{ fontWeight: 700 }}>
                         {exportResult.savedExternally && exportResult.verified
-                          ? `Saved & verified ${exportResult.fileName} (${exportResult.rowCount} rows)`
-                          : `Saved ${exportResult.fileName} (${exportResult.rowCount} rows)`}
+                          ? t("Saved & verified {0} ({1} rows)", { "0": exportResult.fileName, "1": exportResult.rowCount })
+                          : t("Saved {0} ({1} rows)", { "0": exportResult.fileName, "1": exportResult.rowCount })}
                       </div>
                       <button
                         type="button"
                         className="big-btn"
                         onClick={handleCopyCsv}
                       >
-                        {copied ? "Copied CSV text" : "Copy CSV text"}
+                        {copied ? t("Copied CSV text") : t("Copy CSV text")}
                       </button>
                     </>
                   )}

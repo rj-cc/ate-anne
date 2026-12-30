@@ -151,6 +151,7 @@ pub fn list_products(
         "stock_desc" => "p.stock_qty DESC, lower(p.name) ASC",
         "price_desc" => "p.default_price_centavos DESC, lower(p.name) ASC",
         "price_asc" => "p.default_price_centavos ASC, lower(p.name) ASC",
+        "frequent" => "(SELECT COALESCE(SUM(si.qty), 0) FROM sale_items si JOIN sales s ON s.business_id = si.business_id AND s.id = si.sale_id WHERE si.business_id = p.business_id AND si.product_id = p.id AND s.status = 'posted') DESC, lower(p.name) ASC",
         _ => "lower(p.name) ASC, p.id ASC",
     };
 

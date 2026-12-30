@@ -24,6 +24,7 @@ pub async fn get_sales_list(
     month: Option<String>,
     limit: Option<i64>,
     offset: Option<i64>,
+    include_replaced: Option<bool>,
 ) -> AppResult<SalesListResponse> {
     run_db(db, move |conn| {
         sales::get_sales_list(
@@ -33,6 +34,7 @@ pub async fn get_sales_list(
             month.as_deref(),
             limit,
             offset,
+            include_replaced.unwrap_or(false),
         )
     })
     .await

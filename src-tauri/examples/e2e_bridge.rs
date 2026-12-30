@@ -3,7 +3,7 @@
 
 use ate_anne_lib::backup;
 use ate_anne_lib::error::{AppError, AppResult};
-use ate_anne_lib::services::{business, finance, inventory, reports, sales};
+use ate_anne_lib::services::{business, corrections, finance, import, inventory, reports, sales};
 use ate_anne_lib::storage::connection::Database;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -105,13 +105,15 @@ fn dispatch(db: &Database, cmd: &str, args: Value) -> AppResult<Value> {
             let month = args["month"].as_str().map(|s| s.to_string());
             let limit = args["limit"].as_i64();
             let offset = args["offset"].as_i64();
+            let include_replaced = args["includeReplaced"].as_bool().unwrap_or(false);
             json!(db.with_conn(|c| sales::get_sales_list(
                 c,
                 business_id,
                 search.as_deref(),
                 month.as_deref(),
                 limit,
-                offset
+                offset,
+                include_replaced
             ))?)
         }
         "get_sale_detail" => {
@@ -152,6 +154,106 @@ fn dispatch(db: &Database, cmd: &str, args: Value) -> AppResult<Value> {
             let business_id = args["businessId"].as_i64().unwrap();
             let account_id = args["accountId"].as_i64().unwrap();
             json!(db.with_conn(|c| finance::delete_account(c, business_id, account_id))?)
+        }
+        "create_products_batch" => {
+            let input: inventory::CreateProductsBatchInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| inventory::create_products_batch(c, input))?)
+        }
+        "export_product_list" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            json!(db.with_conn(|c| import::export_product_list(c, &db.data_dir(), business_id))?)
+        }
+        "preview_import_from_business" => {
+            let target = args["targetBusinessId"].as_i64().unwrap();
+            let source = args["sourceBusinessId"].as_i64().unwrap();
+            json!(db.with_conn(|c| import::preview_import_from_business(c, target, source))?)
+        }
+        "preview_import_from_file" => {
+            let target = args["targetBusinessId"].as_i64().unwrap();
+            let kind = args["kind"].as_str().unwrap_or("");
+            let file_path = args["filePath"]
+                .as_str()
+                .ok_or_else(|| AppError::Validation("filePath required".into()))?;
+            let p = std::path::Path::new(file_path);
+            json!(db.with_conn(|c| match kind {
+                "backup" => import::preview_import_from_backup(c, target, p),
+                "list" => import::preview_import_from_list(c, target, p),
+                _ => Err(AppError::Validation("Unknown import source".into())),
+            })?)
+        }
+        "import_products" => {
+            let input: import::ImportProductsInput = serde_json::from_value(args["input"].clone())
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(import::import_products(db, input)?)
+        }
+        "set_starting_balances" => {
+            let input: finance::SetStartingBalancesInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| finance::set_starting_balances(c, input))?)
+        }
+        "check_void_balance_impact" => {
+            let business_id = args["businessId"].as_i64().unwrap();
+            let ref_table = args["refTable"].as_str().unwrap_or("");
+            let ref_id = args["refId"].as_i64().unwrap();
+            json!(
+                db.with_conn(|c| ate_anne_lib::storage::money::check_void_balance_impact(
+                    c,
+                    business_id,
+                    ref_table,
+                    ref_id
+                ))?
+            )
+        }
+        "correct_sale" => {
+            let input: corrections::CorrectSaleInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| corrections::correct_sale(c, input))?)
+        }
+        "correct_credit_payment" => {
+            let input: corrections::CorrectCreditPaymentInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| corrections::correct_credit_payment(c, input))?)
+        }
+        "correct_stock_in" => {
+            let input: corrections::CorrectStockInInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| corrections::correct_stock_in(c, input))?)
+        }
+        "correct_expense" => {
+            let input: corrections::CorrectExpenseInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| corrections::correct_expense(c, input))?)
+        }
+        "correct_transfer" => {
+            let input: corrections::CorrectTransferInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| corrections::correct_transfer(c, input))?)
+        }
+        "correct_owner_entry" => {
+            let input: corrections::CorrectOwnerEntryInput =
+                serde_json::from_value(args["input"].clone())
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+            json!(db.with_conn(|c| corrections::correct_owner_entry(c, input))?)
+        }
+        "get_lock_status" => {
+            json!({ "enabled": false, "available": false, "hasDeviceCredential": false, "locked": false })
+        }
+        "authenticate_biometric" => {
+            json!({ "authenticated": false, "errorMessage": "Desktop preview" })
+        }
+        "authenticate_device_credential" => {
+            json!({ "authenticated": false, "errorMessage": "Desktop preview" })
+        }
+        "set_lock_enabled" => {
+            json!({ "enabled": false, "available": false, "hasDeviceCredential": false, "locked": false })
         }
         "open_releases_page" => {
             json!({ "opened": false, "url": "https://github.com/rj-cc/ate-anne/releases" })
@@ -358,7 +460,7 @@ Content-Length: 0
             Ok(val) => ("200 OK", json!({ "ok": true, "data": val }).to_string()),
             Err(err) => (
                 "400 Bad Request",
-                json!({ "ok": false, "error": err.to_string() }).to_string(),
+                json!({ "ok": false, "error": serde_json::to_string(&err).unwrap_or_else(|_| err.to_string()) }).to_string(),
             ),
         };
         let resp = format!(

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import appIcon from "./assets/app-icon.png";
 import { BusinessFormModal, type BusinessFormValues } from "./components/BusinessFormModal";
+import { LockScreen } from "./components/LockScreen";
+import { StartingBalancesModal } from "./components/StartingBalancesModal";
+import { getLockStatus, type AppLockStatus } from "./ipc/lock";
 import { ModalSheet, useSubmitLock } from "./components/Ui";
 import { cancelStagedBackup, pickBackupFile, restoreBackup } from "./ipc/backup";
 import {
@@ -29,7 +32,9 @@ import { ProductDetailScreen } from "./screens/inventory/ProductDetailScreen";
 import { MoreScreen } from "./screens/more/MoreScreen";
 import { PickerScreen } from "./screens/picker/PickerScreen";
 import { ReportsScreen } from "./screens/reports/ReportsScreen";
-import { NewSaleScreen } from "./screens/sales/NewSaleScreen";
+import { NewSaleScreen, type SaleDraft } from "./screens/sales/NewSaleScreen";
+import type { SaleDetail } from "./ipc/sales";
+import type { StockInDetail } from "./ipc/finance";
 import { SaleDetailScreen } from "./screens/sales/SaleDetailScreen";
 import { SalesListScreen } from "./screens/sales/SalesListScreen";
 import { PendingPaymentsScreen } from "./screens/sales/PendingPaymentsScreen";
@@ -141,6 +146,14 @@ export default function App() {
   const [theme, setTheme] = useState<"system" | "light" | "dark">("system");
   const [dateFormat, setDateFormat] = useState("MMM D, YYYY");
   const [formMode, setFormMode] = useState<"create" | "edit" | null>(null);
+  const [startingBalancesFor, setStartingBalancesFor] = useState<BusinessDetail | null>(null);
+  const [lockStatus, setLockStatus] = useState<AppLockStatus | null>(null);
+  const [hasUnlockedOnce, setHasUnlockedOnce] = useState(false);
+  const [correctingSale, setCorrectingSale] = useState<SaleDetail | null>(null);
+  const [correctingStockIn, setCorrectingStockIn] = useState<StockInDetail | null>(null);
+  const [saleDrafts, setSaleDrafts] = useState<Record<number, SaleDraft>>({});
+  const [saleDirty, setSaleDirty] = useState(false);
+  const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
 
   useEffect(() => {
     applyResolvedTheme(theme);
@@ -170,11 +183,40 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void loadStartup();
+    let alive = true;
+    (async () => {
+      try {
+        const st = await getLockStatus();
+        if (alive) {
+          setLockStatus(st);
+          if (!st.locked) setHasUnlockedOnce(true);
+        }
+      } catch {
+        if (alive) {
+          setLockStatus({ enabled: false, available: false, hasDeviceCredential: false, locked: false });
+          setHasUnlockedOnce(true);
+        }
+      }
+      if (alive) void loadStartup();
+    })();
+    (window as unknown as { __ateAnneOnRelock?: () => void }).__ateAnneOnRelock = () => {
+      setLockStatus((prev) => (prev ? { ...prev, locked: true } : prev));
+    };
+    return () => {
+      alive = false;
+      (window as unknown as { __ateAnneOnRelock?: () => void }).__ateAnneOnRelock = undefined;
+    };
   }, [loadStartup]);
 
   useEffect(() => {
     window.__ateAnneHandleBack = () => {
+      if (lockStatus?.locked) {
+        return false;
+      }
+      if (pendingLeaveAction) {
+        setPendingLeaveAction(null);
+        return true;
+      }
       if (window.__ateAnneCloseActiveModal) {
         window.__ateAnneCloseActiveModal();
         return true;
@@ -202,7 +244,7 @@ export default function App() {
     return () => {
       window.__ateAnneHandleBack = undefined;
     };
-  }, [screen, formMode, pickerRestore]);
+  }, [screen, formMode, pickerRestore, lockStatus, pendingLeaveAction, saleDirty]);
 
   const handlePickWelcomeRestore = async () => {
     await runLocked(async () => {
@@ -266,9 +308,19 @@ export default function App() {
     setBusinesses(list);
   };
 
-  const navigate = (next: Screen) => {
+  const doNavigate = (next: Screen) => {
     setError("");
+    if (next !== "newSale") setCorrectingSale(null);
+    if (next !== "stockIn") setCorrectingStockIn(null);
     setScreen(next);
+  };
+
+  const navigate = (next: Screen) => {
+    if (screen === "newSale" && next !== "newSale" && saleDirty) {
+      setPendingLeaveAction(() => () => doNavigate(next));
+      return;
+    }
+    doNavigate(next);
   };
 
   const handleSelectBusiness = async (businessId: number) => {
@@ -306,6 +358,7 @@ export default function App() {
         await refreshBusinesses();
         setFormMode(null);
         setScreen("dashboard");
+        setStartingBalancesFor(detail);
       } else if (formMode === "edit" && activeDetail) {
         const detail = await updateBusiness({
           businessId: activeDetail.business.id,
@@ -369,6 +422,28 @@ export default function App() {
 
   const currentTab = tabFor(screen);
 
+  if (!lockStatus) {
+    return (
+      <div className="app-shell" style={{ alignItems: "center", justifyContent: "center" }}>
+        <div className="muted">Opening Ate Anne...</div>
+      </div>
+    );
+  }
+
+  // On cold start before first unlock, never mount or render any business data
+  if (lockStatus.locked && !hasUnlockedOnce) {
+    return (
+      <LockScreen
+        available={lockStatus.available}
+        hasDeviceCredential={lockStatus.hasDeviceCredential}
+        onUnlocked={() => {
+          setHasUnlockedOnce(true);
+          setLockStatus((prev) => (prev ? { ...prev, locked: false } : prev));
+        }}
+      />
+    );
+  }
+
   if (loading) {
     return (
       <div className="app-shell" style={{ alignItems: "center", justifyContent: "center" }}>
@@ -378,7 +453,19 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <>
+      {lockStatus.locked && hasUnlockedOnce ? (
+        <LockScreen
+          available={lockStatus.available}
+          hasDeviceCredential={lockStatus.hasDeviceCredential}
+          onUnlocked={() => setLockStatus((prev) => (prev ? { ...prev, locked: false } : prev))}
+        />
+      ) : null}
+    <div
+      className="app-shell"
+      style={lockStatus.locked ? { display: "none" } : undefined}
+      aria-hidden={lockStatus.locked ? "true" : undefined}
+    >
       {screen !== "picker" && activeDetail ? (
         <header className="app-topbar">
           <div className="app-topbar-row">
@@ -447,6 +534,7 @@ export default function App() {
           <SalesListScreen
             businessId={activeDetail.business.id}
             currency={activeDetail.settings.currency}
+            draftItemCount={saleDrafts[activeDetail.business.id]?.items.reduce((s, it) => s + it.qty, 0) ?? 0}
             onNewSale={() => navigate("newSale")}
             onOpenPending={() => navigate("pending")}
             onOpenSale={(sid) => {
@@ -471,14 +559,47 @@ export default function App() {
 
         {screen === "newSale" && activeDetail ? (
           <NewSaleScreen
+            key={correctingSale ? `corr-sale-${correctingSale.id}` : `new-sale-${activeDetail.business.id}`}
             businessId={activeDetail.business.id}
             currency={activeDetail.settings.currency}
             accounts={activeDetail.accounts}
-            onSaved={(saved) => {
-              void refreshActiveDetail(activeDetail.business.id);
-              setSelectedSaleId(saved.id);
-              navigate("saleDetail");
+            initialDraft={correctingSale ? null : saleDrafts[activeDetail.business.id] ?? null}
+            correctingSale={correctingSale}
+            onCancelCorrection={() => {
+              const prevId = correctingSale?.id;
+              setCorrectingSale(null);
+              if (prevId) setSelectedSaleId(prevId);
+              doNavigate("saleDetail");
             }}
+            onCorrected={(replacementId) => {
+              setCorrectingSale(null);
+              void refreshActiveDetail(activeDetail.business.id);
+              setSelectedSaleId(replacementId);
+              doNavigate("saleDetail");
+            }}
+            onDraftChange={(draft) => {
+              setSaleDrafts((prev) => {
+                const next = { ...prev };
+                if (!draft) delete next[activeDetail.business.id];
+                else next[activeDetail.business.id] = draft;
+                return next;
+              });
+            }}
+            onDirtyChange={setSaleDirty}
+            onSaved={(saved, openReceipt) => {
+              setSaleDirty(false);
+              setSaleDrafts((prev) => {
+                const next = { ...prev };
+                delete next[activeDetail.business.id];
+                return next;
+              });
+              void refreshActiveDetail(activeDetail.business.id);
+              if (openReceipt) {
+                setSelectedSaleId(saved.id);
+                doNavigate("saleDetail");
+              }
+            }}
+            onAccountsChanged={() => void refreshActiveDetail(activeDetail.business.id)}
           />
         ) : null}
 
@@ -489,6 +610,13 @@ export default function App() {
             currency={activeDetail.settings.currency}
             accounts={activeDetail.accounts}
             onMutated={() => void refreshActiveDetail(activeDetail.business.id)}
+            onOpenSale={(sid) => {
+              setSelectedSaleId(sid);
+            }}
+            onStartCorrectSale={(s) => {
+              setCorrectingSale(s);
+              doNavigate("newSale");
+            }}
           />
         ) : null}
 
@@ -496,6 +624,9 @@ export default function App() {
           <InventoryScreen
             businessId={activeDetail.business.id}
             currency={activeDetail.settings.currency}
+            accounts={activeDetail.accounts}
+            businesses={businesses}
+            onAccountsChanged={() => void refreshActiveDetail(activeDetail.business.id)}
             onOpenProduct={(pid) => {
               setSelectedProductId(pid);
               navigate("productDetail");
@@ -515,9 +646,24 @@ export default function App() {
 
         {screen === "stockIn" && activeDetail ? (
           <StockInScreen
+            key={correctingStockIn ? `corr-si-${correctingStockIn.id}` : `new-si-${activeDetail.business.id}`}
             businessId={activeDetail.business.id}
             currency={activeDetail.settings.currency}
             accounts={activeDetail.accounts}
+            correctingStockIn={correctingStockIn}
+            onAccountsChanged={() => void refreshActiveDetail(activeDetail.business.id)}
+            onCancelCorrection={() => {
+              const prevId = correctingStockIn?.id;
+              setCorrectingStockIn(null);
+              if (prevId) setSelectedStockInId(prevId);
+              doNavigate("stockInDetail");
+            }}
+            onCorrected={(replacementId) => {
+              setCorrectingStockIn(null);
+              void refreshActiveDetail(activeDetail.business.id);
+              setSelectedStockInId(replacementId);
+              doNavigate("stockInDetail");
+            }}
             onSaved={(saved) => {
               void refreshActiveDetail(activeDetail.business.id);
               setSelectedStockInId(saved.id);
@@ -531,7 +677,13 @@ export default function App() {
             businessId={activeDetail.business.id}
             stockInId={selectedStockInId}
             currency={activeDetail.settings.currency}
+            accounts={activeDetail.accounts}
             onMutated={() => void refreshActiveDetail(activeDetail.business.id)}
+            onOpenStockIn={(id) => setSelectedStockInId(id)}
+            onStartCorrectStockIn={(si) => {
+              setCorrectingStockIn(si);
+              doNavigate("stockIn");
+            }}
           />
         ) : null}
 
@@ -704,6 +856,66 @@ export default function App() {
           </div>
         </ModalSheet>
       ) : null}
+      {startingBalancesFor ? (
+        <StartingBalancesModal
+          businessId={startingBalancesFor.business.id}
+          businessName={startingBalancesFor.business.name}
+          currency={startingBalancesFor.settings.currency}
+          accounts={startingBalancesFor.accounts}
+          onDone={() => {
+            const id = startingBalancesFor.business.id;
+            setStartingBalancesFor(null);
+            void refreshActiveDetail(id);
+          }}
+        />
+      ) : null}
+      {pendingLeaveAction && activeDetail ? (
+        <ModalSheet
+          title="Leave this unfinished sale?"
+          subtitle="You have items in this sale that have not been saved yet."
+          onClose={() => setPendingLeaveAction(null)}
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
+            <button
+              type="button"
+              className="big-btn primary"
+              onClick={() => setPendingLeaveAction(null)}
+            >
+              Stay
+            </button>
+            <button
+              type="button"
+              className="big-btn"
+              onClick={() => {
+                const act = pendingLeaveAction;
+                setPendingLeaveAction(null);
+                setSaleDirty(false);
+                act();
+              }}
+            >
+              Keep draft and leave
+            </button>
+            <button
+              type="button"
+              className="big-btn danger"
+              onClick={() => {
+                const act = pendingLeaveAction;
+                setPendingLeaveAction(null);
+                setSaleDirty(false);
+                setSaleDrafts((prev) => {
+                  const next = { ...prev };
+                  delete next[activeDetail.business.id];
+                  return next;
+                });
+                act();
+              }}
+            >
+              Discard sale
+            </button>
+          </div>
+        </ModalSheet>
+      ) : null}
     </div>
+    </>
   );
 }

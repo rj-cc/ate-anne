@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 pub const BACKUP_REMINDER_DAYS: i64 = 7;
 
 const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
@@ -23,6 +23,7 @@ const DATA_TABLES: &[&str] = &[
     "stock_ins",
     "stock_in_lines",
     "credit_payments",
+    "corrections",
     "stock_movements",
     "expenses",
     "owner_entries",

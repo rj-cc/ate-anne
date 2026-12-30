@@ -23,6 +23,8 @@ pub struct SaleSummary {
     pub customer_name: Option<String>,
     /// Amount still owed on a posted credit sale (0 otherwise).
     pub balance_centavos: Centavos,
+    pub corrected_from_receipt_no: Option<i64>,
+    pub replaced_by_receipt_no: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +89,9 @@ pub struct SaleDetail {
     /// Still owed. 0 when fully paid or voided.
     pub balance_centavos: Centavos,
     pub collections: Vec<CreditPaymentDetail>,
+    pub corrected_from_receipt_no: Option<i64>,
+    pub replaced_by_sale_id: Option<i64>,
+    pub replaced_by_receipt_no: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +114,7 @@ pub fn list_sales(
     month: Option<&str>,
     limit: i64,
     offset: i64,
+    include_replaced: bool,
 ) -> AppResult<Vec<SaleSummary>> {
     let month_prefix = month
         .map(str::trim)
@@ -130,12 +136,15 @@ pub fn list_sales(
                   s.total_centavos
                   - COALESCE((SELECT SUM(sp.amount_centavos) FROM sale_payments sp WHERE sp.business_id = s.business_id AND sp.sale_id = s.id), 0)
                   - COALESCE((SELECT SUM(cp.amount_centavos) FROM credit_payments cp WHERE cp.business_id = s.business_id AND cp.sale_id = s.id AND cp.status = 'posted'), 0)
-                ELSE 0 END AS balance
+                ELSE 0 END AS balance,
+                (SELECT s0.receipt_no FROM corrections c JOIN sales s0 ON s0.business_id = c.business_id AND s0.id = c.original_id WHERE c.business_id = s.business_id AND c.record_type = 'sale' AND c.replacement_id = s.id LIMIT 1) AS corr_from,
+                (SELECT s1.receipt_no FROM corrections c JOIN sales s1 ON s1.business_id = c.business_id AND s1.id = c.replacement_id WHERE c.business_id = s.business_id AND c.record_type = 'sale' AND c.original_id = s.id LIMIT 1) AS repl_by
          FROM sales s
          LEFT JOIN sale_items si ON si.business_id = s.business_id AND si.sale_id = s.id
          LEFT JOIN products p ON p.business_id = si.business_id AND p.id = si.product_id
          WHERE s.business_id = ?1
            AND (?2 IS NULL OR s.local_date LIKE ?2)
+           AND (?6 = 1 OR NOT EXISTS (SELECT 1 FROM corrections c WHERE c.business_id = s.business_id AND c.record_type = 'sale' AND c.original_id = s.id))
          GROUP BY s.id
          HAVING (?3 IS NULL
                  OR lower(COALESCE(s.note, '')) LIKE ?3
@@ -146,7 +155,14 @@ pub fn list_sales(
     )?;
 
     let rows = stmt.query_map(
-        params![business_id, month_prefix, search_pat, limit, offset],
+        params![
+            business_id,
+            month_prefix,
+            search_pat,
+            limit,
+            offset,
+            include_replaced as i64
+        ],
         |row| {
             let total: i64 = row.get(3)?;
             let cogs: i64 = row.get(5)?;
@@ -167,6 +183,8 @@ pub fn list_sales(
                 is_credit: row.get::<_, i64>(12)? == 1,
                 customer_name: row.get(13)?,
                 balance_centavos: row.get(14)?,
+                corrected_from_receipt_no: row.get(15)?,
+                replaced_by_receipt_no: row.get(16)?,
             })
         },
     )?;

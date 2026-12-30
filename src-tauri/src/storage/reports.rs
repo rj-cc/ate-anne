@@ -199,7 +199,8 @@ pub fn query_dashboard_summary(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
 
-    let recent_sales = crate::storage::sales::list_sales(conn, business_id, None, None, 5, 0)?;
+    let recent_sales =
+        crate::storage::sales::list_sales(conn, business_id, None, None, 5, 0, false)?;
 
     let last_backup_at: Option<String> = conn
         .query_row(

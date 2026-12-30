@@ -84,6 +84,11 @@ class CdpClient {
     const last = await this.eval("(document.body && document.body.innerText) || \"\"");
     throw new Error("Timed out waiting for text: " + needle + "\nScreen:\n" + String(last).slice(0, 800));
   }
+  async clickTile(label) {
+    const ok = await this.eval("(function(){ const tiles = Array.from(document.querySelectorAll('.pos-tile')); const t = tiles.find(el => !el.classList.contains('out-of-stock') && el.innerText.includes(" + JSON.stringify(label) + ")); if (!t) return false; t.click(); return true; })()");
+    assert.ok(ok, "Could not find enabled product tile containing: " + label);
+    await sleep(160);
+  }
   async clickButton(label) {
     const ok = await this.eval("(function(){ const btns = Array.from(document.querySelectorAll(\"button\")); const b = btns.find(el => !el.disabled && el.innerText.trim().includes(" + JSON.stringify(label) + ")); if (!b) return false; b.click(); return true; })()");
     assert.ok(ok, "Could not find enabled button containing: " + label);
@@ -174,6 +179,12 @@ async function main() {
   await cdp.setInputByLabel("Default low-stock warning", "5");
   await cdp.setInputByLabel("Receipt footer", "Salamat po!");
   await cdp.clickButton("Create business");
+  await cdp.waitForText("Starting balances");
+  await cdp.setInputByLabel("Cash", "15000");
+  await cdp.setInputByLabel("GCash", "8000");
+  await cdp.setInputByLabel("Maya", "3000");
+  await cdp.setInputByLabel("Bank", "22000");
+  await cdp.clickButton("Save balances");
   await cdp.waitForText("Today's sales");
 
   await cdp.clickButton("Kanto Mart ▾");
@@ -181,6 +192,8 @@ async function main() {
   await cdp.clickButton("+ Add business");
   await cdp.setInputByLabel("Business name", "Corner Cafe");
   await cdp.clickButton("Create business");
+  await cdp.waitForText("Starting balances");
+  await cdp.clickButton("Skip (start at ₱0)");
   await cdp.waitForText("Corner Cafe ▾");
 
   await cdp.clickButton("Corner Cafe ▾");
@@ -189,53 +202,38 @@ async function main() {
   await cdp.waitForText("Kanto Mart ▾");
   console.log("  [2/10] Two businesses created & switched");
 
-  // 3. Seed balances via Cash & Bank
+  // 3. Verify starting balances on Cash & Bank
   await cdp.clickButton("More");
   await cdp.clickButton("Cash and Bank");
-  await cdp.waitForText("Transfer between accounts");
-  for (const [acctIdx, amt] of [[0, "15000"], [1, "8000"], [2, "3000"], [3, "22000"]]) {
-    await cdp.clickButton("Adjust balance");
-    await cdp.waitForText("Adjust account balance");
-    await cdp.eval("(function(){ const sel = document.querySelector(\".modal-sheet select\"); sel.selectedIndex = " + acctIdx + "; sel.dispatchEvent(new Event(\"change\", { bubbles: true })); })()");
-    await cdp.setInputByLabel("Counted balance", amt);
-    await cdp.setInputByLabel("Reason", "Opening balance");
-    await cdp.clickButton("Save adjustment");
-    await sleep(220);
-  }
-  console.log("  [3/10] Opening account balances set");
+  const cbInit = await cdp.waitForText("Transfer between accounts");
+  assert.ok(cbInit.includes("15,000"), "Cash starting balance should be ₱15,000");
+  console.log("  [3/10] Starting account balances verified");
 
   // 4. Add products & starting stock
   await cdp.clickButton("Inventory");
   await cdp.waitForText("No products yet");
-  const addProd = async (name, price, lowThresh) => {
-    await cdp.clickButton("+ Add product");
-    await cdp.waitForText("Add product");
-    await cdp.setInputByLabel("Product name", name);
-    await cdp.setInputByLabel("Selling price", price);
-    // uses business default low-stock warning (5)
-    await cdp.clickButton("Save product");
-    await cdp.waitForText(name);
-  };
-  await addProd("Cold Brew Bottle", "120", "5");
-  await cdp.clickButton("Set starting stock");
+  await cdp.clickButton("+ Add product");
+  await cdp.waitForText("Add product");
+  await cdp.setInputByLabel("Product name", "Cold Brew Bottle");
+  await cdp.setInputByLabel("Selling price", "120");
   await cdp.setInputByLabel("Quantity", "10");
-  await cdp.setInputByLabel("Total cost", "700");
-  await cdp.clickButton("Save starting stock");
-  await cdp.waitForText("10 pcs");
-
-  await cdp.clickButton("Inventory");
-  await addProd("Matcha Latte", "150", "5");
-  await cdp.clickButton("Set starting stock");
+  await cdp.setInputByLabel("Cost / pc", "70");
+  await cdp.clickButton("Save & add another");
+  await sleep(300);
+  await cdp.setInputByLabel("Product name", "Matcha Latte");
+  await cdp.setInputByLabel("Selling price", "150");
   await cdp.setInputByLabel("Quantity", "4");
-  await cdp.setInputByLabel("Total cost", "340");
-  await cdp.clickButton("Save starting stock");
-  await cdp.waitForText("4 pcs");
-
-  await cdp.clickButton("Inventory");
-  await addProd("Butter Croissant", "95", "5");
-  await cdp.clickButton("Inventory");
+  await cdp.setInputByLabel("Cost / pc", "85");
+  await cdp.clickButton("Save & add another");
+  await sleep(300);
+  await cdp.setInputByLabel("Product name", "Butter Croissant");
+  await cdp.setInputByLabel("Selling price", "95");
+  await cdp.eval("(function(){ const sheet = document.querySelector('.modal-sheet'); const b = Array.from(sheet.querySelectorAll('button')).find(x => x.innerText.trim() === 'Save'); b.click(); })()");
+  await sleep(300);
   await cdp.waitForText("Cold Brew Bottle");
-  console.log("  [4/10] Products & starting stock recorded");
+  await cdp.waitForText("Matcha Latte");
+  await cdp.waitForText("Butter Croissant");
+  console.log("  [4/10] Products & inline starting stock recorded via Save & add another");
 
   // 5. Multi-line Stock in with shipping
   await cdp.clickButton("+ Stock in");
@@ -247,28 +245,44 @@ async function main() {
   await cdp.waitForText("Stock buy #");
   console.log("  [5/10] Multi-line Stock in with shipping verified");
 
-  // 6. Split-payment Sale with sukli from GCash
+  // 6. Quick Checkout Sale with sukli from GCash + Leaving unfinished sale draft guard
   await cdp.clickButton("Sales");
   await cdp.clickButton("+ Record a sale");
   await cdp.waitForText("Cold Brew Bottle");
-  await cdp.clickButton("Cold Brew Bottle");
-  await cdp.clickButton("Cold Brew Bottle");
-  await cdp.clickButton("Matcha Latte");
-  await cdp.eval("(function(){ const setVal = (el, v) => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, \"value\").set; setter.call(el, v); el.dispatchEvent(new Event(\"input\", { bubbles: true })); el.dispatchEvent(new Event(\"change\", { bubbles: true })); }; const labels = Array.from(document.querySelectorAll(\"label\")); const cashLbl = labels.find(l => l.innerText.includes(\"Received in Cash\")); if (cashLbl) { const inp = cashLbl.querySelector(\"input\"); if (inp) setVal(inp, \"500\"); } })()");
+  await cdp.clickTile("Cold Brew Bottle");
+  await cdp.clickTile("Cold Brew Bottle");
+  await cdp.clickTile("Matcha Latte");
+  await cdp.screenshot("v120-quick-checkout-412-light.png");
+  // Test leaving unfinished sale guard -> Keep draft and leave -> Resume unfinished sale
+  await cdp.clickButton("Sales");
+  await cdp.waitForText("Leave this unfinished sale?");
+  await cdp.clickButton("Keep draft and leave");
+  await cdp.waitForText("Resume unfinished sale");
+  await cdp.clickButton("Resume unfinished sale");
+  await cdp.waitForText("3 items");
+  await cdp.clickButton("Checkout");
+  await cdp.waitForText("Amount given");
+  await cdp.clickButton("₱500");
+  await cdp.clickButton("More options");
+  await cdp.eval("(function(){ const sel = Array.from(document.querySelectorAll('.modal-sheet select')).find(s => Array.from(s.options).some(o => o.text.includes('GCash'))); const opt = Array.from(sel.options).find(o => o.text.includes('GCash')); sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); })()");
   await sleep(150);
-  await cdp.eval("(function(){ const btns = Array.from(document.querySelectorAll(\"button.chip\")); const b = btns.find(el => el.innerText.trim() === \"GCash\"); if (b) b.click(); })()"); await sleep(120);
-  await cdp.clickButton("Save sale");
+  await cdp.clickButton("Save & view receipt");
   const saleDetText = await cdp.waitForText("Receipt #1");
   assert.ok(saleDetText.includes("Net Cash"), "Sale detail must show Net Cash effect");
   assert.ok(saleDetText.includes("Net GCash"), "Sale detail must show Net GCash sukli effect");
-  console.log("  [6/10] Split-payment sale with GCash sukli verified");
+  console.log("  [6/10] Quick Checkout, unfinished-sale draft guard, and GCash sukli verified");
 
-  // 7. Record a second sale and VOID it
+  // 7. Record a second sale via Save & next sale, view it, and VOID it
   await cdp.clickButton("Sales");
   await cdp.clickButton("+ Record a sale");
-  await cdp.clickButton("Matcha Latte");
-  await cdp.clickButton("Exact GCash");
-  await cdp.clickButton("Save sale");
+  await cdp.clickTile("Matcha Latte");
+  await cdp.clickButton("Checkout");
+  await cdp.waitForText("Amount given");
+  await cdp.eval("(function(){ const b = Array.from(document.querySelectorAll('.modal-sheet button.chip')).find(el => el.innerText.trim() === 'GCash'); if (b) b.click(); })()");
+  await sleep(120);
+  await cdp.clickButton("& next sale");
+  await cdp.waitForText("Saved receipt #2");
+  await cdp.clickButton("View");
   await cdp.waitForText("Receipt #2");
   await cdp.clickButton("Void sale");
   await cdp.waitForText("Void this sale?");
@@ -299,7 +313,7 @@ async function main() {
   await cdp.clickButton("− Withdrawal");
   await cdp.setInputByLabel("Amount", "1000");
   await cdp.setInputByLabel("Tag", "Household");
-  await cdp.clickButton("Save entry");
+  await cdp.eval("(function(){ const sheet = document.querySelector('.modal-sheet'); const b = Array.from(sheet.querySelectorAll('button')).find(x => x.innerText.trim() === 'Save'); b.click(); })()"); await sleep(250);
   await cdp.waitForText("Household");
   console.log("  [8/10] Transfer with fee, Expense, and Owner Withdrawal verified");
 
@@ -339,6 +353,8 @@ async function main() {
   await cdp.clickButton("+ Add business");
   await cdp.setInputByLabel("Business name", "Temp Shop");
   await cdp.clickButton("Create business");
+  await cdp.waitForText("Starting balances");
+  await cdp.clickButton("Skip (start at ₱0)");
   await cdp.waitForText("Temp Shop ▾");
 
   await cdp.clickButton("More");
@@ -374,19 +390,20 @@ async function main() {
   assert.ok(!openDet.includes("Paid from"), "Opening stock must not say it was paid from an account");
   console.log("  [11a] Opening stock in without payment verified");
 
-  // Backdated credit sale with down payment
+  // Backdated credit sale with down payment via Quick Checkout
   await cdp.clickButton("Sales");
   await cdp.clickButton("+ Record a sale");
-  await cdp.clickButton("Cold Brew Bottle");
-  await cdp.clickButton("Cold Brew Bottle");
-  await cdp.waitForText("Sale date");
-  await cdp.setInputByLabel("Sale date", "2026-12-01");
+  await cdp.clickTile("Cold Brew Bottle");
+  await cdp.clickTile("Cold Brew Bottle");
+  await cdp.clickButton("Checkout");
   await cdp.clickButton("Pending payment (utang)");
   await cdp.setInputByLabel("Customer name", "Aling Nena");
   await cdp.setInputByLabel("Due date", "2027-01-15");
-  await cdp.setInputByLabel("Received in Cash", "100");
+  await cdp.setInputByLabel("Amount paid now", "100");
+  await cdp.clickButton("More options");
+  await cdp.setInputByLabel("Sale date", "2026-12-01");
   await cdp.screenshot("v110-new-sale-pending.png");
-  await cdp.clickButton("Save sale with pending payment");
+  await cdp.clickButton("Save & view receipt");
   const pendDet = await cdp.waitForText("PENDING PAYMENT");
   assert.ok(pendDet.includes("2026-12-01"), "Backdated sale must show the chosen date");
   assert.ok(pendDet.includes("Aling Nena"), "Credit sale must show the customer");
@@ -467,6 +484,111 @@ async function main() {
   await cdp.screenshot("v110-check-releases.png");
   console.log("  [12] Check for new releases button verified");
 
+  // 13. v1.2.0: Split-payment sale + Quick Checkout screenshot + No-op correction + Full correction (add item + switch to utang)
+  await cdp.clickButton("Sales");
+  await cdp.clickButton("+ Record a sale");
+  await cdp.waitForText("Cold Brew Bottle");
+  await cdp.clickTile("Cold Brew Bottle");
+  await cdp.clickTile("Cold Brew Bottle");
+  await cdp.clickButton("Checkout");
+  await cdp.waitForText("Save & view receipt");
+  await cdp.screenshot("v120-checkout-sheet-412-light.png");
+  // Enable split payment: Cash 100 + GCash 200 (total 240 -> 60 sukli from GCash)
+  await cdp.clickButton("More options");
+  await cdp.clickButton("Split payment");
+  await cdp.eval(`(function(){
+    const setVal = (el, v) => {
+      const proto = el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const sheet = document.querySelector(".modal-sheet");
+    const inputs = Array.from(sheet.querySelectorAll("input[inputmode='decimal']"));
+    if (inputs[0]) setVal(inputs[0], "100");
+    if (inputs[1]) setVal(inputs[1], "200");
+    const sels = Array.from(sheet.querySelectorAll("select"));
+    const changeSel = sels[sels.length - 1];
+    if (changeSel) {
+      const gOpt = Array.from(changeSel.options).find(o => o.text.includes("GCash"));
+      if (gOpt) setVal(changeSel, gOpt.value);
+    }
+  })()`);
+  await cdp.clickButton("Save & view receipt");
+  const splitSaleText = await cdp.waitForText("Net GCash");
+  assert.ok(splitSaleText.includes("Net Cash"), "Split sale detail must show Net Cash");
+  assert.ok(splitSaleText.includes("Net GCash"), "Split sale detail must show Net GCash sukli");
+
+  // 13a. No-op correction on split-payment sale with GCash sukli must produce ZERO balance & stock changes
+  await cdp.clickButton("Correct sale");
+  await cdp.waitForText("Correcting receipt #");
+  await cdp.clickButton("Review & preview");
+  await cdp.waitForText("Preview changes");
+  await cdp.setInputByLabel("Reason for correction", "Note only");
+  await cdp.clickButton("Preview changes");
+  const noopText = await cdp.waitForText("No balance or stock amounts will change");
+  assert.ok(noopText.includes("No balance or stock amounts will change"), "Untouched split-payment correction must be a zero-delta no-op");
+  await cdp.clickButton("Save correction");
+  const afterNoopText = await cdp.waitForText("corrected from #");
+  assert.ok(afterNoopText.includes("Net Cash") && afterNoopText.includes("Net GCash"), "Split payments and GCash sukli must survive no-op correction");
+  console.log("  [13a] Split-payment + GCash sukli no-op correction verified (zero balance/stock delta)");
+
+  // 13b. Real correction: add product + switch paid -> utang + capture actual preview screenshot
+  await cdp.clickButton("Correct sale");
+  await cdp.waitForText("Correcting receipt #");
+  await cdp.clickTile("Matcha Latte");
+  await cdp.clickButton("Review & preview");
+  await cdp.waitForText("Pending payment (utang)");
+  await cdp.clickButton("Pending payment (utang)");
+  await cdp.setInputByLabel("Customer name", "Aling Nena");
+  await cdp.setInputByLabel("Reason for correction", "Added Matcha Latte and switched to utang");
+  await cdp.clickButton("Preview changes");
+  await cdp.waitForText("ACCOUNT BALANCE CHANGES");
+  await cdp.waitForText("STOCK CHANGES");
+  await cdp.waitForText("UNPAID BALANCE (UTANG)");
+  await cdp.eval(`(function(){
+    const el = document.querySelector('[data-testid="correction-preview"]');
+    if (el) el.scrollIntoView({ behavior: "instant", block: "end" });
+  })()`);
+  await sleep(200);
+  await cdp.screenshot("v120-correction-preview-412-light.png");
+  await cdp.clickButton("Save correction");
+  const afterUtangText = await cdp.waitForText("Aling Nena");
+  assert.ok(afterUtangText.includes("Aling Nena"), "Corrected sale must show utang customer Aling Nena");
+  console.log("  [13b] Full sale correction (add item + switch to utang) preview & save verified");
+
+  // Import products from Kanto Mart into Corner Cafe + test Insufficient Funds on Expense
+  await cdp.clickButton("Kanto Mart ▾");
+  await cdp.waitForText("Choose a business");
+  await cdp.clickButton("Corner Cafe");
+  await cdp.waitForText("Corner Cafe ▾");
+  await cdp.clickButton("Inventory");
+  await cdp.clickButton("Import products");
+  await cdp.waitForText("Copy from Kanto Mart");
+  await cdp.clickButton("Copy from Kanto Mart");
+  await cdp.waitForText("Cold Brew Bottle");
+  await cdp.clickButton("Import 2 products");
+  await cdp.waitForText("Imported 2 product");
+
+  await cdp.clickButton("More");
+  await cdp.clickButton("Business expenses");
+  await cdp.clickButton("+ Record business expense");
+  await cdp.setInputByLabel("Amount", "500");
+  await cdp.clickButton("Save expense");
+  await cdp.waitForText("Not enough money");
+  await cdp.screenshot("v120-insufficient-funds-412-light.png");
+  await cdp.clickButton("Add capital to Cash");
+  await cdp.clickButton("Save capital");
+  await sleep(300);
+  await cdp.clickButton("Save expense");
+  await cdp.waitForText("₱500");
+  console.log("  [13b] Product import & Insufficient funds inline Add capital verified");
+
+  // Switch back to Kanto Mart for visual pass
+  await cdp.clickButton("Corner Cafe ▾");
+  await cdp.clickButton("Kanto Mart");
+  await cdp.waitForText("Kanto Mart ▾");
+
   // Visual pass: 360px & 412px light & dark mode screenshots
   if (shotsDir) {
     await cdp.clickButton("Dashboard");
@@ -476,13 +598,19 @@ async function main() {
 
     await cdp.clickButton("More");
     await cdp.clickButton("Business Settings");
-    const settingsText = await cdp.waitForText("Version 1.1.0");
+    const settingsText = await cdp.waitForText("Version 1.2.0");
     assert.ok(!settingsText.includes("Phase "), "Settings screen must not show Phase badges");
     await cdp.clickButton("Dark");
     await sleep(200);
     await cdp.clickButton("Dashboard");
     await cdp.waitForText("Today's sales");
     await cdp.screenshot("dashboard-360-dark.png");
+    await cdp.clickButton("Sales");
+    await cdp.clickButton("+ Record a sale");
+    await cdp.waitForText("Cold Brew Bottle");
+    await cdp.screenshot("quick-checkout-360-dark.png");
+    await cdp.clickButton("Dashboard");
+    await cdp.waitForText("Today's sales");
     await cdp.setViewport(412, 860);
     await cdp.screenshot("dashboard-412-dark.png");
     await cdp.clickButton("Reports");
@@ -493,7 +621,7 @@ async function main() {
     await cdp.waitForText("Keep a copy of your books");
     await cdp.screenshot("backup-412-dark.png");
     await cdp.clickButton("More");
-    await cdp.waitForText("Version 1.1.0");
+    await cdp.waitForText("Version 1.2.0");
     await cdp.screenshot("more-412-dark.png");
     await cdp.clickButton("Kanto Mart ▾");
     await cdp.waitForText("Choose a business");
@@ -513,7 +641,7 @@ async function main() {
     await cdp.screenshot("welcome-412-light.png");
     await cdp.clickButton("Kanto Mart");
     await cdp.clickButton("More");
-    await cdp.waitForText("Version 1.1.0");
+    await cdp.waitForText("Version 1.2.0");
     await cdp.screenshot("more-412-light.png");
     console.log("  [Visual pass] Captured light & dark screenshots at 360px and 412px");
   }

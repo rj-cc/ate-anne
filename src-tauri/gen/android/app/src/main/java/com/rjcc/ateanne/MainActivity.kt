@@ -17,6 +17,12 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
 
+    try {
+      AteAnneLockState.applyRecentsPrivacy(this)
+    } catch (_: Throwable) {
+      // Never crash startup if a device rejects the recents privacy flag.
+    }
+
     val contentView: View? = findViewById(android.R.id.content)
     if (contentView != null) {
       ViewCompat.setOnApplyWindowInsetsListener(contentView) { view, windowInsets ->
@@ -56,6 +62,30 @@ class MainActivity : TauriActivity() {
       }
     }
     onBackPressedDispatcher.addCallback(this, backCallback)
+  }
+
+  override fun onStop() {
+    super.onStop()
+    try {
+      AteAnneLockState.onBackgrounded()
+    } catch (_: Throwable) {}
+  }
+
+  override fun onStart() {
+    super.onStart()
+    try {
+      if (AteAnneLockState.checkRelockOnForeground(this)) {
+        webViewRef?.evaluateJavascript(
+          "window.__ateAnneOnRelock && window.__ateAnneOnRelock();",
+          null
+        )
+      } else {
+        webViewRef?.evaluateJavascript(
+          "window.__ateAnneOnForeground && window.__ateAnneOnForeground();",
+          null
+        )
+      }
+    } catch (_: Throwable) {}
   }
 
   override fun onWebViewCreate(webView: WebView) {

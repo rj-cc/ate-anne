@@ -208,3 +208,35 @@ export function deleteAccount(
 ): Promise<{ accountId: number; outcome: "removed" | "archived" }> {
   return invokeCommand("delete_account", { businessId, accountId });
 }
+
+export interface StartingBalanceEntry {
+  accountId: number;
+  amountCentavos: number;
+}
+
+export interface VoidBalanceWarning {
+  accountId: number;
+  accountName: string;
+  currentBalanceCentavos: number;
+  afterBalanceCentavos: number;
+}
+
+export function setStartingBalances(input: {
+  businessId: number;
+  entries: StartingBalanceEntry[];
+  localDate?: string;
+}): Promise<Account[]> {
+  return invokeCommand("set_starting_balances", { input });
+}
+
+export function checkVoidBalanceImpact(
+  businessId: number,
+  refTable: string,
+  refId: number,
+): Promise<VoidBalanceWarning[]> {
+  return invokeCommand("check_void_balance_impact", {
+    businessId,
+    refTable,
+    refId,
+  });
+}

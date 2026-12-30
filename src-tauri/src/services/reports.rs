@@ -130,6 +130,7 @@ pub fn export_business_csv(
                 "Due Date".into(),
                 "Paid".into(),
                 "Balance".into(),
+                "Correction".into(),
             ]));
             let mut stmt = conn.prepare(
                 "SELECT s.receipt_no, s.local_date, s.status, s.subtotal_centavos, s.discount_centavos,
@@ -137,7 +138,9 @@ pub fn export_business_csv(
                         s.is_credit, s.customer_name, s.due_date,
                         COALESCE((SELECT SUM(sp.amount_centavos) FROM sale_payments sp WHERE sp.business_id = s.business_id AND sp.sale_id = s.id), 0)
                           + COALESCE((SELECT SUM(cp.amount_centavos) FROM credit_payments cp WHERE cp.business_id = s.business_id AND cp.sale_id = s.id AND cp.status = 'posted'), 0)
-                          - CASE WHEN s.is_credit = 1 THEN 0 ELSE s.change_centavos END AS paid
+                          - CASE WHEN s.is_credit = 1 THEN 0 ELSE s.change_centavos END AS paid,
+                        (SELECT s1.receipt_no FROM corrections c JOIN sales s1 ON s1.business_id = c.business_id AND s1.id = c.replacement_id WHERE c.business_id = s.business_id AND c.record_type = 'sale' AND c.original_id = s.id LIMIT 1) AS repl_by,
+                        (SELECT s0.receipt_no FROM corrections c JOIN sales s0 ON s0.business_id = c.business_id AND s0.id = c.original_id WHERE c.business_id = s.business_id AND c.record_type = 'sale' AND c.replacement_id = s.id LIMIT 1) AS corr_from
                  FROM sales s
                  LEFT JOIN (
                      SELECT sale_id, SUM(cogs_centavos) AS cogs

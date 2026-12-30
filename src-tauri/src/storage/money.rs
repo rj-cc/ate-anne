@@ -1,6 +1,10 @@
 use crate::domain::money::Centavos;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, InsufficientFundsDetails};
+use crate::storage::business::get_business_settings;
+use rusqlite::OptionalExtension;
 use rusqlite::{params, Connection};
+use serde::Serialize;
+use std::collections::BTreeMap;
 
 pub struct NewMoneyEntry<'a> {
     pub business_id: i64,
@@ -63,6 +67,11 @@ pub fn reverse_money_entries_for_ref(
          FROM money_entries
          WHERE business_id = ?1 AND ref_table = ?2 AND ref_id = ?3
            AND reverses_entry_id IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM money_entries r
+               WHERE r.business_id = money_entries.business_id
+                 AND r.reverses_entry_id = money_entries.id
+           )
          ORDER BY id ASC",
     )?;
     let rows = stmt.query_map(params![business_id, ref_table, ref_id], |row| {
@@ -176,4 +185,227 @@ pub fn reverse_stock_movements_for_ref(
         )?;
     }
     Ok(())
+}
+
+pub fn format_money_msg(centavos: i64, currency: &str) -> String {
+    let neg = centavos < 0;
+    let abs = centavos.abs();
+    let whole = abs / 100;
+    let frac = abs % 100;
+    let s = whole.to_string();
+    let mut grouped = String::new();
+    for (i, ch) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    let whole_str: String = grouped.chars().rev().collect();
+    let sym = if currency == "PHP" { "₱" } else { currency };
+    let sign = if neg { "−" } else { "" };
+    format!("{sign}{sym}{whole_str}.{frac:02}")
+}
+
+/// Enforce that `account_id` has at least `required_centavos` before an outflow.
+/// No-op when `required_centavos <= 0`.
+pub fn ensure_sufficient_funds(
+    conn: &Connection,
+    business_id: i64,
+    account_id: i64,
+    required_centavos: i64,
+) -> AppResult<()> {
+    if required_centavos <= 0 {
+        return Ok(());
+    }
+    let row: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT name, balance_centavos FROM accounts WHERE business_id = ?1 AND id = ?2",
+            params![business_id, account_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (name, available) = row.ok_or_else(|| {
+        AppError::NotFound(format!(
+            "Account {account_id} was not found in this business."
+        ))
+    })?;
+    if available < required_centavos {
+        let shortfall = required_centavos - available;
+        let currency = get_business_settings(conn, business_id)
+            .map(|s| s.currency)
+            .unwrap_or_else(|_| "PHP".into());
+        let message = format!(
+            "Not enough money in {name}. This needs {}, but {name} has {} ({} short). Add starting money or choose another account.",
+            format_money_msg(required_centavos, &currency),
+            format_money_msg(available, &currency),
+            format_money_msg(shortfall, &currency),
+        );
+        return Err(AppError::InsufficientFunds {
+            message,
+            details: InsufficientFundsDetails {
+                account_id,
+                account_name: name,
+                available_centavos: available,
+                required_centavos,
+                shortfall_centavos: shortfall,
+            },
+        });
+    }
+    Ok(())
+}
+
+/// Reverse a single money_entries row by its id (used for correcting/cancelling a single credit payment).
+pub fn reverse_single_money_entry(
+    conn: &Connection,
+    business_id: i64,
+    entry_id: i64,
+    occurred_at: &str,
+    local_date: &str,
+) -> AppResult<()> {
+    let already: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM money_entries WHERE business_id = ?1 AND reverses_entry_id = ?2",
+        params![business_id, entry_id],
+        |r| r.get(0),
+    )?;
+    if already > 0 {
+        return Ok(());
+    }
+    let row: Option<(i64, i64, Option<String>, Option<i64>)> = conn
+        .query_row(
+            "SELECT account_id, amount_centavos, ref_table, ref_id
+             FROM money_entries
+             WHERE business_id = ?1 AND id = ?2",
+            params![business_id, entry_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let (account_id, amount, ref_table, ref_id) =
+        row.ok_or_else(|| AppError::NotFound("Original money entry not found.".into()))?;
+    apply_money_entry(
+        conn,
+        &NewMoneyEntry {
+            business_id,
+            account_id,
+            amount_centavos: -amount,
+            entry_type: "reversal",
+            ref_table: ref_table.as_deref(),
+            ref_id,
+            reverses_entry_id: Some(entry_id),
+            occurred_at,
+            local_date,
+        },
+    )?;
+    Ok(())
+}
+
+/// If a reversal or correction leaves a non-zero balance on an archived account,
+/// un-archive it (renaming with a suffix if an active account already uses its name)
+/// so no money is hidden.
+pub fn reactivate_archived_account_if_nonzero(
+    conn: &Connection,
+    business_id: i64,
+    account_id: i64,
+) -> AppResult<()> {
+    let row: Option<(String, i64, Option<String>)> = conn
+        .query_row(
+            "SELECT name, balance_centavos, archived_at FROM accounts WHERE business_id = ?1 AND id = ?2",
+            params![business_id, account_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((name, balance, archived_at)) = row else {
+        return Ok(());
+    };
+    if archived_at.is_none() || balance == 0 {
+        return Ok(());
+    }
+    let conflict: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM accounts WHERE business_id = ?1 AND name = ?2 AND archived_at IS NULL AND id <> ?3",
+        params![business_id, name, account_id],
+        |r| r.get(0),
+    )?;
+    if conflict > 0 {
+        let mut suffix = 2;
+        let new_name = loop {
+            let cand = format!("{name} (restored {suffix})");
+            let c: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM accounts WHERE business_id = ?1 AND name = ?2 AND archived_at IS NULL",
+                params![business_id, cand],
+                |r| r.get(0),
+            )?;
+            if c == 0 {
+                break cand;
+            }
+            suffix += 1;
+        };
+        conn.execute(
+            "UPDATE accounts SET name = ?1, archived_at = NULL WHERE business_id = ?2 AND id = ?3",
+            params![new_name, business_id, account_id],
+        )?;
+    } else {
+        conn.execute(
+            "UPDATE accounts SET archived_at = NULL WHERE business_id = ?1 AND id = ?2",
+            params![business_id, account_id],
+        )?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoidBalanceWarning {
+    pub account_id: i64,
+    pub account_name: String,
+    pub current_balance_centavos: i64,
+    pub after_balance_centavos: i64,
+}
+
+/// Preview whether voiding a record will push any account below zero (or more negative).
+pub fn check_void_balance_impact(
+    conn: &Connection,
+    business_id: i64,
+    ref_table: &str,
+    ref_id: i64,
+) -> AppResult<Vec<VoidBalanceWarning>> {
+    let mut stmt = conn.prepare(
+        "SELECT account_id, SUM(amount_centavos)
+         FROM money_entries
+         WHERE business_id = ?1 AND ref_table = ?2 AND ref_id = ?3
+           AND reverses_entry_id IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM money_entries r
+               WHERE r.business_id = money_entries.business_id
+                 AND r.reverses_entry_id = money_entries.id
+           )
+         GROUP BY account_id",
+    )?;
+    let rows = stmt.query_map(params![business_id, ref_table, ref_id], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut deltas: BTreeMap<i64, i64> = BTreeMap::new();
+    for r in rows {
+        let (aid, amt) = r?;
+        *deltas.entry(aid).or_insert(0) -= amt;
+    }
+    let mut warnings = Vec::new();
+    for (aid, delta) in deltas {
+        if delta >= 0 {
+            continue;
+        }
+        let (name, cur): (String, i64) = conn.query_row(
+            "SELECT name, balance_centavos FROM accounts WHERE business_id = ?1 AND id = ?2",
+            params![business_id, aid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let after = cur + delta;
+        if after < 0 {
+            warnings.push(VoidBalanceWarning {
+                account_id: aid,
+                account_name: name,
+                current_balance_centavos: cur,
+                after_balance_centavos: after,
+            });
+        }
+    }
+    Ok(warnings)
 }

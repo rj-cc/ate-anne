@@ -172,3 +172,24 @@ pub async fn delete_account(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn set_starting_balances(
+    db: State<'_, Database>,
+    input: finance::SetStartingBalancesInput,
+) -> AppResult<Vec<Account>> {
+    run_db(db, move |conn| finance::set_starting_balances(conn, input)).await
+}
+
+#[tauri::command]
+pub async fn check_void_balance_impact(
+    db: State<'_, Database>,
+    business_id: i64,
+    ref_table: String,
+    ref_id: i64,
+) -> AppResult<Vec<crate::storage::money::VoidBalanceWarning>> {
+    run_db(db, move |conn| {
+        crate::storage::money::check_void_balance_impact(conn, business_id, &ref_table, ref_id)
+    })
+    .await
+}

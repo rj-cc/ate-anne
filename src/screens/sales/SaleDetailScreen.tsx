@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { CorrectionPreviewBox } from "../../components/CorrectionPreviewBox";
+import { InsufficientFundsSheet } from "../../components/InsufficientFundsSheet";
 import { ErrorBanner, KV, ModalSheet, Note, SectionLabel, formatCentavos, useSubmitLock } from "../../components/Ui";
+import { extractInsufficientFunds, type InsufficientFundsDetails } from "../../ipc/client";
+import { correctCreditPayment, type CorrectionResult } from "../../ipc/corrections";
+import { checkVoidBalanceImpact, type VoidBalanceWarning } from "../../ipc/finance";
 import { extractErrorMessage, type Account } from "../../ipc/business";
 import { centavosToInput, parseMoneyToCentavos } from "../../ipc/inventory";
 import { collectCreditPayment, getSaleDetail, shareReceiptText, voidSale, type SaleDetail } from "../../ipc/sales";
@@ -10,12 +15,16 @@ export function SaleDetailScreen({
   currency,
   accounts,
   onMutated,
+  onOpenSale,
+  onStartCorrectSale,
 }: {
   businessId: number;
   saleId: number;
   currency: string;
   accounts: Account[];
   onMutated: () => void;
+  onOpenSale?: (saleId: number) => void;
+  onStartCorrectSale?: (sale: SaleDetail) => void;
 }) {
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -25,6 +34,21 @@ export function SaleDetailScreen({
   const [showVoid, setShowVoid] = useState(false);
   const [voidReason, setVoidReason] = useState("");
   const [voidError, setVoidError] = useState("");
+  const [voidWarnings, setVoidWarnings] = useState<VoidBalanceWarning[]>([]);
+  const [insufficient, setInsufficient] = useState<{ message: string; details: InsufficientFundsDetails } | null>(null);
+
+  // Credit payment correction modal state
+  const [editColOrigAcctName, setEditColOrigAcctName] = useState("");
+  const [editColId, setEditColId] = useState<number | null>(null);
+  const [editColCancelOnly, setEditColCancelOnly] = useState(false);
+  const [editColAmount, setEditColAmount] = useState("");
+  const [editColAccountId, setEditColAccountId] = useState<number>(accounts[0]?.id ?? 0);
+  const [editColDate, setEditColDate] = useState("");
+  const [editColNote, setEditColNote] = useState("");
+  const [editColReason, setEditColReason] = useState("");
+  const [editColPreview, setEditColPreview] = useState<CorrectionResult | null>(null);
+  const [editColErr, setEditColErr] = useState("");
+  const [editColReqId, setEditColReqId] = useState("");
   const [showCollect, setShowCollect] = useState(false);
   const [collectAmount, setCollectAmount] = useState("");
   const [collectAccountId, setCollectAccountId] = useState<number>(accounts[0]?.id ?? 0);
@@ -117,6 +141,70 @@ export function SaleDetailScreen({
     });
   };
 
+  const openVoidModal = async () => {
+    setVoidError("");
+    setVoidReason("");
+    setVoidWarnings([]);
+    setShowVoid(true);
+    try {
+      const warns = await checkVoidBalanceImpact(businessId, "sales", saleId);
+      setVoidWarnings(warns);
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const openCorrectCollection = (c: SaleDetail["collections"][number]) => {
+    setEditColOrigAcctName(c.accountName);
+    setEditColId(c.id);
+    setEditColCancelOnly(false);
+    setEditColAmount(centavosToInput(c.amountCentavos));
+    setEditColAccountId(c.accountId);
+    setEditColDate(c.localDate);
+    setEditColNote(c.note ?? "");
+    setEditColReason("");
+    setEditColPreview(null);
+    setEditColErr("");
+    setEditColReqId("col-" + String(Date.now()) + "-" + String(Math.random()).slice(2, 8));
+  };
+
+  const runCorrectCollection = async (dryRun: boolean) => {
+    if (editColId === null) return;
+    setEditColErr("");
+    const amt = editColCancelOnly ? undefined : parseMoneyToCentavos(editColAmount);
+    if (!editColCancelOnly && (amt === null || amt === undefined || amt <= 0)) {
+      setEditColErr("Enter a valid payment amount greater than zero.");
+      return;
+    }
+    await runLocked(async () => {
+      try {
+        const res = await correctCreditPayment({
+          businessId,
+          creditPaymentId: editColId,
+          cancelOnly: editColCancelOnly,
+          accountId: editColCancelOnly ? undefined : editColAccountId,
+          amountCentavos: amt ?? undefined,
+          note: editColCancelOnly ? undefined : editColNote.trim() || undefined,
+          localDate: editColCancelOnly ? undefined : editColDate || undefined,
+          reason: editColReason.trim() || undefined,
+          requestId: editColReqId,
+          dryRun,
+        });
+        if (dryRun) {
+          setEditColPreview(res);
+        } else {
+          setEditColId(null);
+          onMutated();
+          await load();
+        }
+      } catch (e) {
+        const inf = extractInsufficientFunds(e);
+        if (inf) setInsufficient(inf);
+        else setEditColErr(extractErrorMessage(e));
+      }
+    });
+  };
+
   if (loading) return <div className="screen-pad muted">Loading sale...</div>;
   if (!sale) return <div className="screen-pad"><ErrorBanner message={error || "Sale not found."} /></div>;
 
@@ -141,7 +229,23 @@ export function SaleDetailScreen({
             : "Posted"}
         </span>
       </div>
-      <div className="muted">{sale.localDate}{sale.note ? " · " + sale.note : ""}</div>
+      <div className="muted">
+        {sale.localDate}
+        {sale.correctedFromReceiptNo ? ` · corrected from #${sale.correctedFromReceiptNo}` : ""}
+        {sale.note ? " · " + sale.note : ""}
+      </div>
+      {sale.replacedByReceiptNo ? (
+        <button
+          type="button"
+          className="warn-banner"
+          style={{ width: "100%", textAlign: "left", marginTop: 8, cursor: "pointer" }}
+          onClick={() => {
+            if (sale.replacedBySaleId && onOpenSale) onOpenSale(sale.replacedBySaleId);
+          }}
+        >
+          This receipt was corrected and replaced by <strong>Receipt #{sale.replacedByReceiptNo}</strong> ›
+        </button>
+      ) : null}
 
       {sale.status === "voided" ? (
         <Note>
@@ -195,11 +299,23 @@ export function SaleDetailScreen({
               <>
                 <div className="muted" style={{ marginTop: 8 }}>Collected payments</div>
                 {sale.collections.map((c) => (
-                  <KV
-                    key={c.id}
-                    k={c.localDate + " · " + c.accountName + (c.note ? " · " + c.note : "") + (c.status === "voided" ? " (voided)" : "")}
-                    v={formatCentavos(c.amountCentavos, currency)}
-                  />
+                  <div key={c.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "6px 0", borderTop: "1px solid var(--border-subtle)" }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 13 }}>
+                        {c.localDate} · {c.accountName}
+                        {c.status === "voided" ? " (voided)" : ""}
+                      </div>
+                      {c.note ? <div className="muted" style={{ fontSize: 12 }}>{c.note}</div> : null}
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <strong>{formatCentavos(c.amountCentavos, currency)}</strong>
+                      {c.status === "posted" && sale.status === "posted" ? (
+                        <button type="button" className="chip" onClick={() => openCorrectCollection(c)}>
+                          Correct
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
                 ))}
               </>
             ) : null}
@@ -252,17 +368,22 @@ export function SaleDetailScreen({
           Share / copy receipt
         </button>
         {sale.status !== "voided" ? (
-          <button
-            type="button"
-            className="big-btn danger"
-            onClick={() => {
-              setVoidError("");
-              setVoidReason("");
-              setShowVoid(true);
-            }}
-          >
-            Void sale
-          </button>
+          <>
+            <button
+              type="button"
+              className="big-btn"
+              onClick={() => onStartCorrectSale?.(sale)}
+            >
+              Correct sale
+            </button>
+            <button
+              type="button"
+              className="big-btn danger"
+              onClick={() => void openVoidModal()}
+            >
+              Void sale
+            </button>
+          </>
         ) : null}
       </div>
 
@@ -340,6 +461,15 @@ export function SaleDetailScreen({
           onClose={() => setShowVoid(false)}
         >
           <form onSubmit={(e) => void handleVoid(e)}>
+            {voidWarnings.length > 0 ? (
+              <div className="warn-banner" style={{ marginBottom: 10 }}>
+                <strong>Heads up:</strong> Voiding this sale will make{" "}
+                {voidWarnings
+                  .map((w) => `${w.accountName} negative (${formatCentavos(w.afterBalanceCentavos, currency)})`)
+                  .join(", ")}
+                . You can still void if this is the right fix.
+              </div>
+            ) : null}
             <label className="field-label">
               Reason (required)
               <input
@@ -362,6 +492,93 @@ export function SaleDetailScreen({
             </div>
           </form>
         </ModalSheet>
+      ) : null}
+      {editColId !== null ? (
+        <ModalSheet
+          title="Correct collected payment"
+          subtitle="Edit this single payment or cancel it without voiding the whole sale."
+          onClose={() => setEditColId(null)}
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
+            <ErrorBanner message={editColErr} />
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                className={!editColCancelOnly ? "chip active" : "chip"}
+                onClick={() => { setEditColCancelOnly(false); setEditColPreview(null); }}
+              >
+                Edit payment
+              </button>
+              <button
+                type="button"
+                className={editColCancelOnly ? "chip active" : "chip"}
+                onClick={() => { setEditColCancelOnly(true); setEditColPreview(null); }}
+              >
+                Cancel payment
+              </button>
+            </div>
+            {!editColCancelOnly ? (
+              <>
+                <label className="field-label">
+                  <span>Amount ({currency})</span>
+                  <input className="field-input" inputMode="decimal" value={editColAmount} onChange={(e) => { setEditColPreview(null); setEditColAmount(e.target.value); }} />
+                </label>
+                <label className="field-label">
+                  <span>Account</span>
+                  <select className="field-input" value={editColAccountId} onChange={(e) => { setEditColPreview(null); setEditColAccountId(Number(e.target.value)); }}>
+                    {!accounts.some((a) => a.id === editColAccountId) ? (
+                      <option value={editColAccountId}>{editColOrigAcctName || "Account"} (archived)</option>
+                    ) : null}
+                    {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                </label>
+                <label className="field-label">
+                  <span>Date</span>
+                  <input type="date" className="field-input" value={editColDate} onChange={(e) => { setEditColPreview(null); setEditColDate(e.target.value); }} />
+                </label>
+                <label className="field-label">
+                  <span>Note</span>
+                  <input className="field-input" value={editColNote} onChange={(e) => { setEditColPreview(null); setEditColNote(e.target.value); }} />
+                </label>
+              </>
+            ) : null}
+            <label className="field-label">
+              <span>Reason (optional)</span>
+              <input className="field-input" value={editColReason} onChange={(e) => setEditColReason(e.target.value)} placeholder="e.g. Wrong account or duplicate" />
+            </label>
+
+            {editColPreview ? <CorrectionPreviewBox preview={editColPreview} currency={currency} /> : null}
+
+            <div className="row-actions">
+              <button type="button" className="big-btn" disabled={busy} onClick={() => setEditColId(null)}>
+                Cancel
+              </button>
+              {!editColPreview ? (
+                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrectCollection(true)}>
+                  {busy ? "Checking..." : "Preview changes"}
+                </button>
+              ) : (
+                <button type="button" className={editColCancelOnly ? "big-btn danger" : "big-btn primary"} disabled={busy} onClick={() => void runCorrectCollection(false)}>
+                  {busy ? "Saving..." : editColCancelOnly ? "Cancel payment" : "Save correction"}
+                </button>
+              )}
+            </div>
+          </div>
+        </ModalSheet>
+      ) : null}
+
+      {insufficient ? (
+        <InsufficientFundsSheet
+          businessId={businessId}
+          currency={currency}
+          details={insufficient.details}
+          message={insufficient.message}
+          onClose={() => setInsufficient(null)}
+          onFunded={() => {
+            setInsufficient(null);
+            onMutated();
+          }}
+        />
       ) : null}
     </div>
   );

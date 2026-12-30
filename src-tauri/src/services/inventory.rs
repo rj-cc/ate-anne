@@ -6,6 +6,7 @@ use crate::storage::inventory::{
     find_or_create_category, find_product, insert_stock_movement, list_categories, list_products,
     list_stock_movements, Category, NewStockMovement, Product, StockMovement,
 };
+use crate::storage::money::{apply_money_entry, ensure_sufficient_funds, NewMoneyEntry};
 use chrono::{Local, Utc};
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -642,4 +643,250 @@ pub fn delete_product(
         outcome: outcome.into(),
         remaining_stock: existing.stock_qty,
     })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchProductItemInput {
+    pub name: String,
+    pub default_price_centavos: Centavos,
+    pub sku: Option<String>,
+    pub category_name: Option<String>,
+    pub unit: Option<String>,
+    pub low_stock_threshold: Option<i64>,
+    pub notes: Option<String>,
+    pub qty: Option<i64>,
+    pub total_cost_centavos: Option<Centavos>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateProductsBatchInput {
+    pub business_id: i64,
+    pub items: Vec<BatchProductItemInput>,
+    /// "opening" (already owned, no money deducted) or "purchase" (paid from account_id).
+    pub stock_mode: Option<String>,
+    pub account_id: Option<i64>,
+    pub supplier_note: Option<String>,
+    pub local_date: Option<String>,
+}
+
+/// Create one or more products with optional starting or purchased stock in a single transaction.
+pub fn create_products_batch(
+    conn: &mut Connection,
+    input: CreateProductsBatchInput,
+) -> AppResult<Vec<Product>> {
+    if input.items.is_empty() {
+        return Err(AppError::Validation("Add at least one product.".into()));
+    }
+    let stock_mode = input.stock_mode.as_deref().unwrap_or("opening");
+    if !matches!(stock_mode, "opening" | "purchase") {
+        return Err(AppError::Validation(
+            "Stock mode must be opening or purchase.".into(),
+        ));
+    }
+    let mut purchase_total: i64 = 0;
+    let mut has_stock_lines = false;
+    for item in &input.items {
+        if item.name.trim().is_empty() {
+            return Err(AppError::Validation("Product name cannot be empty.".into()));
+        }
+        if item.default_price_centavos < 0 {
+            return Err(AppError::Validation(
+                "Selling price cannot be negative.".into(),
+            ));
+        }
+        if let Some(t) = item.low_stock_threshold {
+            if t < 0 {
+                return Err(AppError::Validation(
+                    "Low-stock threshold cannot be negative.".into(),
+                ));
+            }
+        }
+        let qty = item.qty.unwrap_or(0);
+        let cost = item.total_cost_centavos.unwrap_or(0);
+        if qty < 0 {
+            return Err(AppError::Validation(
+                "Stock quantity cannot be negative.".into(),
+            ));
+        }
+        if cost < 0 {
+            return Err(AppError::Validation(
+                "Stock cost cannot be negative.".into(),
+            ));
+        }
+        if qty == 0 && cost > 0 {
+            return Err(AppError::Validation(
+                "Stock cost must be 0 when quantity is 0.".into(),
+            ));
+        }
+        if qty > 0 {
+            has_stock_lines = true;
+            purchase_total = purchase_total
+                .checked_add(cost)
+                .ok_or_else(|| AppError::Validation("Total stock cost is too large.".into()))?;
+        }
+    }
+
+    let now = Utc::now().to_rfc3339();
+    let local_date = resolve_local_date(input.local_date);
+    let supplier_note = clean_opt(input.supplier_note);
+
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_active_business(&tx, input.business_id)?;
+
+    let pay_account_id = if has_stock_lines && stock_mode == "purchase" {
+        let aid = input.account_id.ok_or_else(|| {
+            AppError::Validation("Choose which account paid for this stock.".into())
+        })?;
+        let ok: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM accounts WHERE business_id = ?1 AND id = ?2 AND archived_at IS NULL",
+            params![input.business_id, aid],
+            |r| r.get(0),
+        )?;
+        if ok != 1 {
+            return Err(AppError::Validation(
+                "That account is not available. Choose another account.".into(),
+            ));
+        }
+        if purchase_total > 0 {
+            ensure_sufficient_funds(&tx, input.business_id, aid, purchase_total)?;
+        }
+        Some(aid)
+    } else {
+        None
+    };
+
+    let mut created_ids = Vec::with_capacity(input.items.len());
+    let mut stock_lines: Vec<(i64, i64, i64)> = Vec::new();
+
+    for item in &input.items {
+        let category_id = match item.category_name {
+            Some(ref c) => find_or_create_category(&tx, input.business_id, c)?,
+            None => None,
+        };
+        let qty = item.qty.unwrap_or(0);
+        let cost = item.total_cost_centavos.unwrap_or(0);
+        tx.execute(
+            "INSERT INTO products (
+                business_id, name, sku, category_id, unit,
+                default_price_centavos, low_stock_threshold, notes,
+                stock_qty, stock_value_centavos, opening_done
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                input.business_id,
+                item.name.trim(),
+                clean_opt(item.sku.clone()),
+                category_id,
+                clean_opt(item.unit.clone()),
+                item.default_price_centavos,
+                item.low_stock_threshold,
+                clean_opt(item.notes.clone()),
+                qty,
+                cost,
+                if qty > 0 { 1 } else { 0 },
+            ],
+        )?;
+        let pid = tx.last_insert_rowid();
+        created_ids.push(pid);
+        if qty > 0 {
+            stock_lines.push((pid, qty, cost));
+        }
+    }
+
+    if !stock_lines.is_empty() {
+        if stock_mode == "opening" {
+            for (pid, qty, cost) in &stock_lines {
+                insert_stock_movement(
+                    &tx,
+                    &NewStockMovement {
+                        business_id: input.business_id,
+                        product_id: *pid,
+                        movement_type: "opening",
+                        qty_delta: *qty,
+                        value_delta_centavos: *cost,
+                        qty_before: 0,
+                        qty_after: *qty,
+                        value_after_centavos: *cost,
+                        ref_table: None,
+                        ref_id: None,
+                        reverses_movement_id: None,
+                        note: Some("Starting stock"),
+                        occurred_at: &now,
+                        local_date: &local_date,
+                    },
+                )?;
+            }
+        } else if let Some(aid) = pay_account_id {
+            tx.execute(
+                "INSERT INTO stock_ins (
+                    business_id, account_id, shipping_centavos, lines_total_centavos, total_centavos,
+                    supplier_note, occurred_at, local_date, status, is_opening
+                 ) VALUES (?1, ?2, 0, ?3, ?3, ?4, ?5, ?6, 'posted', 0)",
+                params![
+                    input.business_id,
+                    aid,
+                    purchase_total,
+                    supplier_note,
+                    now,
+                    local_date,
+                ],
+            )?;
+            let stock_in_id = tx.last_insert_rowid();
+            let mv_note = supplier_note.as_deref().unwrap_or("Stock buy");
+            for (pid, qty, cost) in &stock_lines {
+                tx.execute(
+                    "INSERT INTO stock_in_lines (
+                        business_id, stock_in_id, product_id, qty,
+                        line_amount_centavos, shipping_share_centavos, landed_cost_centavos
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?5)",
+                    params![input.business_id, stock_in_id, *pid, *qty, *cost],
+                )?;
+                insert_stock_movement(
+                    &tx,
+                    &NewStockMovement {
+                        business_id: input.business_id,
+                        product_id: *pid,
+                        movement_type: "stock_in",
+                        qty_delta: *qty,
+                        value_delta_centavos: *cost,
+                        qty_before: 0,
+                        qty_after: *qty,
+                        value_after_centavos: *cost,
+                        ref_table: Some("stock_ins"),
+                        ref_id: Some(stock_in_id),
+                        reverses_movement_id: None,
+                        note: Some(mv_note),
+                        occurred_at: &now,
+                        local_date: &local_date,
+                    },
+                )?;
+            }
+            if purchase_total > 0 {
+                apply_money_entry(
+                    &tx,
+                    &NewMoneyEntry {
+                        business_id: input.business_id,
+                        account_id: aid,
+                        amount_centavos: -purchase_total,
+                        entry_type: "stock_in",
+                        ref_table: Some("stock_ins"),
+                        ref_id: Some(stock_in_id),
+                        reverses_entry_id: None,
+                        occurred_at: &now,
+                        local_date: &local_date,
+                    },
+                )?;
+            }
+        }
+    }
+
+    tx.commit()?;
+    let mut out = Vec::with_capacity(created_ids.len());
+    for id in created_ids {
+        if let Some(p) = find_product(conn, input.business_id, id)? {
+            out.push(p);
+        }
+    }
+    Ok(out)
 }

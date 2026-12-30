@@ -17,6 +17,8 @@ export interface SaleSummary {
   isCredit: boolean;
   customerName: string | null;
   balanceCentavos: number;
+  correctedFromReceiptNo?: number | null;
+  replacedByReceiptNo?: number | null;
 }
 
 export interface SaleItemDetail {
@@ -71,6 +73,9 @@ export interface SaleDetail {
   paidCentavos: number;
   balanceCentavos: number;
   collections: CreditPaymentDetail[];
+  correctedFromReceiptNo?: number | null;
+  replacedBySaleId?: number | null;
+  replacedByReceiptNo?: number | null;
 }
 
 export interface CreditPaymentDetail {
@@ -114,9 +119,22 @@ export interface SalesListResponse {
   hasMore: boolean;
 }
 
+export interface RecordSaleInput {
+  businessId: number;
+  items: { productId: number; qty: number; unitPriceCentavos: number }[];
+  discountCentavos?: number;
+  payments: { accountId: number; amountCentavos: number }[];
+  changeAccountId?: number | null;
+  note?: string;
+  localDate?: string;
+  isCredit?: boolean;
+  customerName?: string | null;
+  dueDate?: string | null;
+}
+
 export function getSalesList(
   businessId: number,
-  opts?: { search?: string; month?: string; limit?: number; offset?: number }
+  opts?: { search?: string; month?: string; limit?: number; offset?: number; includeReplaced?: boolean }
 ): Promise<SalesListResponse> {
   return invokeCommand<SalesListResponse>("get_sales_list", {
     businessId,
@@ -124,6 +142,7 @@ export function getSalesList(
     month: opts?.month || null,
     limit: opts?.limit ?? 40,
     offset: opts?.offset ?? 0,
+    includeReplaced: opts?.includeReplaced ?? false,
   });
 }
 

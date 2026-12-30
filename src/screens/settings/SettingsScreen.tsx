@@ -111,7 +111,7 @@ export function SettingsScreen({
         </button>
         <div className="row-btn static">
           <span>Ate Anne</span>
-          <span className="muted">Version 1.1.0</span>
+          <span className="muted">Version 1.2.0</span>
         </div>
       </div>
     </div>

@@ -50,10 +50,23 @@ export function DashboardScreen({
     ? summary.totalBalanceCentavos
     : detail.accounts.reduce((sum, a) => sum + a.balanceCentavos, 0);
   const balances = summary ? summary.balances : detail.accounts;
+  const negativeAccounts = balances.filter((a) => a.balanceCentavos < 0);
 
   return (
     <div className="screen-pad stack-12">
       <ErrorBanner message={error} />
+      {negativeAccounts.length > 0 ? (
+        <button
+          type="button"
+          className="warn-banner"
+          style={{ textAlign: "left", cursor: "pointer", width: "100%" }}
+          onClick={onOpenCashBank}
+        >
+          <strong>Negative balance:</strong>{" "}
+          {negativeAccounts.map((a) => `${a.name} (${formatCentavos(a.balanceCentavos, currency)})`).join(", ")}.
+          Tap to review or add capital in Cash and Bank.
+        </button>
+      ) : null}
 
       <div
         style={{

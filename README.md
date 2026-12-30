@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rj-cc/ate-anne/releases/download/v1.1.0/ate-anne-v1.1.0-arm64.apk"><strong>⬇ Download Ate Anne v1.1.0 for Android (APK)</strong></a>
+  <a href="https://github.com/rj-cc/ate-anne/releases/download/v1.2.0/ate-anne-v1.2.0-arm64.apk"><strong>⬇ Download Ate Anne v1.2.0 for Android (APK)</strong></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/rj-cc/ate-anne/releases">All releases</a>
 </p>
@@ -20,6 +20,10 @@ Ate Anne keeps daily sales, weighted-average inventory cost, Cash/GCash/Maya/Ban
 ## Features
 
 - **Multiple businesses on one phone** — Isolated books per business (products, accounts, sales, reports), with quick switching and archive/restore.
+- **Quick Checkout & unfinished-sale protection** — 2-column product grid sorted by most frequently sold, sticky checkout bar, quick cash buttons (Exact, ₱100, ₱200, ₱500, ₱1,000), one-tap **Save & next sale** with shareable receipt toast, and an unfinished-sale guard (Stay / Keep draft / Discard) when leaving mid-sale.
+- **Optional fingerprint lock** — Lock the app screen on Android with your fingerprint (with your phone's own screen lock as fallback) and hide app-switcher previews. Stored locally on the phone; never locks you out if backups are restored.
+- **Balance protection & faster product setup** — Optional starting balances when creating a business, insufficient-funds checks on purchases, expenses, withdrawals, transfers, and *sukli* with inline **Add capital** recovery, inline initial stock and **Save & add another** when adding products, batch product entry, **+ New product** inside Stock in, and product import/export across businesses or backups.
+- **Atomic corrections with live preview** — Fix mistakes on posted sales, individual *utang* collections, stock-ins, expenses, transfers, and owner entries by previewing exact account, stock, and *utang* changes first. Replaces the original cleanly without double-counting reports.
 - **Fast sales with split payments & *sukli*** — Multi-item sales, price overrides, pro-rata order discounts, split payments across Cash/GCash/Maya/Bank, change (*sukli*) from any chosen account, native Android receipt sharing, and full one-tap void reversal.
 - **Weighted-average inventory costing** — Exact integer-centavo costing, negative-stock prevention, one-time starting stock, counted stock adjustments, damaged/lost write-offs, and low-stock / out-of-stock alerts.
 - **Multi-line Stock in & Cash/Bank ledger** — Buy multiple items in one trip with pro-rata shipping allocation, account-to-account transfers (with optional transfer fees logged as expenses), counted balance adjustments, business expenses, and owner withdrawals/contributions kept separate from business profit.
@@ -43,7 +47,7 @@ Ate Anne keeps daily sales, weighted-average inventory cost, Cash/GCash/Maya/Ban
 
 Pre-built signed arm64 APKs and SHA-256 checksums are published on the **[GitHub Releases](https://github.com/rj-cc/ate-anne/releases)** page. Ate Anne requires Android 7.0 (API 24) or newer.
 
-1. Download **[ate-anne-v1.1.0-arm64.apk](https://github.com/rj-cc/ate-anne/releases/download/v1.1.0/ate-anne-v1.1.0-arm64.apk)** (plus [`ate-anne-v1.1.0-checksums.sha256`](https://github.com/rj-cc/ate-anne/releases/download/v1.1.0/ate-anne-v1.1.0-checksums.sha256) if you want to verify the file), or pick a newer version from **[Releases](https://github.com/rj-cc/ate-anne/releases)**.
+1. Download **[ate-anne-v1.2.0-arm64.apk](https://github.com/rj-cc/ate-anne/releases/download/v1.2.0/ate-anne-v1.2.0-arm64.apk)** (plus [`ate-anne-v1.2.0-checksums.sha256`](https://github.com/rj-cc/ate-anne/releases/download/v1.2.0/ate-anne-v1.2.0-checksums.sha256) if you want to verify the file), or pick a newer version from **[Releases](https://github.com/rj-cc/ate-anne/releases)**.
 2. On your Android phone, open the downloaded `.apk` file and allow **Install unknown apps** for your browser or file manager when prompted.
 3. Open **Ate Anne** and add your first business (or tap **Restore from backup** to bring in an existing backup). The app starts completely empty—no sample data is preloaded.
 
@@ -54,7 +58,7 @@ Install the new APK **over** the installed app. Do **not** uninstall first: unin
 ### Verifying the download (optional)
 
 ```bash
-sha256sum -c ate-anne-v1.1.0-checksums.sha256
+sha256sum -c ate-anne-v1.2.0-checksums.sha256
 ```
 
 ## Building from Source

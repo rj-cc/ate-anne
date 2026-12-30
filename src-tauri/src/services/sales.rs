@@ -4,8 +4,8 @@ use crate::error::{AppError, AppResult};
 use crate::storage::business::{find_business, get_business_settings};
 use crate::storage::inventory::{find_product, insert_stock_movement, NewStockMovement};
 use crate::storage::money::{
-    apply_money_entry, reverse_money_entries_for_ref, reverse_stock_movements_for_ref,
-    NewMoneyEntry,
+    apply_money_entry, ensure_sufficient_funds, reverse_money_entries_for_ref,
+    reverse_stock_movements_for_ref, NewMoneyEntry,
 };
 use crate::storage::sales::{
     find_sale_header, list_sale_months, list_sales, AccountNetEffect, CreditPaymentDetail,
@@ -79,10 +79,19 @@ pub fn get_sales_list(
     month: Option<&str>,
     limit: Option<i64>,
     offset: Option<i64>,
+    include_replaced: bool,
 ) -> AppResult<SalesListResponse> {
     let lim = limit.unwrap_or(40).clamp(1, 200);
     let off = offset.unwrap_or(0).max(0);
-    let mut rows = list_sales(conn, business_id, search, month, lim + 1, off)?;
+    let mut rows = list_sales(
+        conn,
+        business_id,
+        search,
+        month,
+        lim + 1,
+        off,
+        include_replaced,
+    )?;
     let has_more = (rows.len() as i64) > lim;
     if has_more {
         rows.truncate(lim as usize);
@@ -354,6 +363,27 @@ pub fn get_sale_detail(conn: &Connection, business_id: i64, sale_id: i64) -> App
         paid_centavos,
         balance_centavos,
         collections,
+        corrected_from_receipt_no: conn
+            .query_row(
+                "SELECT s0.receipt_no FROM corrections c JOIN sales s0 ON s0.business_id = c.business_id AND s0.id = c.original_id WHERE c.business_id = ?1 AND c.record_type = 'sale' AND c.replacement_id = ?2 LIMIT 1",
+                params![business_id, sale_id],
+                |r| r.get(0),
+            )
+            .optional()?,
+        replaced_by_sale_id: conn
+            .query_row(
+                "SELECT c.replacement_id FROM corrections c WHERE c.business_id = ?1 AND c.record_type = 'sale' AND c.original_id = ?2 LIMIT 1",
+                params![business_id, sale_id],
+                |r| r.get(0),
+            )
+            .optional()?,
+        replaced_by_receipt_no: conn
+            .query_row(
+                "SELECT s1.receipt_no FROM corrections c JOIN sales s1 ON s1.business_id = c.business_id AND s1.id = c.replacement_id WHERE c.business_id = ?1 AND c.record_type = 'sale' AND c.original_id = ?2 LIMIT 1",
+                params![business_id, sale_id],
+                |r| r.get(0),
+            )
+            .optional()?,
     })
 }
 
@@ -496,6 +526,14 @@ pub fn record_sale(conn: &mut Connection, input: RecordSaleInput) -> AppResult<S
         return Err(AppError::Conflict(
             "Cannot record a sale for an archived business.".into(),
         ));
+    }
+
+    if let Some(ca_id) = change_account_id {
+        let received_in_ca = pay_by_acct.get(&ca_id).copied().unwrap_or(0);
+        let net_out = change - received_in_ca;
+        if net_out > 0 {
+            ensure_sufficient_funds(&tx, input.business_id, ca_id, net_out)?;
+        }
     }
 
     let receipt_no: i64 = tx.query_row(
@@ -836,20 +874,7 @@ pub fn collect_credit_payment(
             "That account is not available. Choose another account.".into(),
         ));
     }
-    tx.execute(
-        "INSERT INTO credit_payments (business_id, sale_id, account_id, amount_centavos, note, occurred_at, local_date, status)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'posted')",
-        params![
-            input.business_id,
-            input.sale_id,
-            input.account_id,
-            input.amount_centavos,
-            note,
-            now,
-            local_date
-        ],
-    )?;
-    apply_money_entry(
+    let money_entry_id = apply_money_entry(
         &tx,
         &NewMoneyEntry {
             business_id: input.business_id,
@@ -862,6 +887,20 @@ pub fn collect_credit_payment(
             occurred_at: &now,
             local_date: &local_date,
         },
+    )?;
+    tx.execute(
+        "INSERT INTO credit_payments (business_id, sale_id, account_id, amount_centavos, note, occurred_at, local_date, status, money_entry_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'posted', ?8)",
+        params![
+            input.business_id,
+            input.sale_id,
+            input.account_id,
+            input.amount_centavos,
+            note,
+            now,
+            local_date,
+            money_entry_id
+        ],
     )?;
     let _ = receipt_no;
     tx.commit()?;

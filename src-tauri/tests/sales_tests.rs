@@ -62,6 +62,21 @@ fn split_payment_with_sukli_from_another_account_and_void_reversal() {
     })
     .unwrap();
 
+    db.with_conn(|c| {
+        ate_anne_lib::services::finance::set_starting_balances(
+            c,
+            ate_anne_lib::services::finance::SetStartingBalancesInput {
+                business_id: biz.business.id,
+                entries: vec![ate_anne_lib::services::finance::StartingBalanceEntry {
+                    account_id: gcash_id,
+                    amount_centavos: 50_000,
+                }],
+                local_date: Some("2026-12-29".into()),
+            },
+        )
+    })
+    .unwrap();
+
     // Sale of 2 Cold Brew = ₱395.00; paid ₱500.00 Cash, ₱105.00 sukli via GCash
     let sale = db
         .with_conn(|c| {
@@ -110,8 +125,8 @@ fn split_payment_with_sukli_from_another_account_and_void_reversal() {
         .unwrap()
         .balance_centavos;
     assert_eq!(cash_bal, 50000);
-    assert_eq!(gcash_bal, -10500);
-    assert_eq!(cash_bal + gcash_bal, 39500);
+    assert_eq!(gcash_bal, 39500);
+    assert_eq!(cash_bal + gcash_bal, 89500);
 
     // Check stock deducted to 8 units worth ₱800.00
     let pd = db
@@ -141,7 +156,7 @@ fn split_payment_with_sukli_from_another_account_and_void_reversal() {
             .find(|a| a.id == gcash_id)
             .unwrap()
             .balance_centavos,
-        0
+        50000
     );
 
     let pd_after = db

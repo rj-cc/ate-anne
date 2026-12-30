@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import mascotMain from "../../assets/mascot-main.png";
 import { BrandLogo } from "../../components/BrandLogo";
 import { SectionLabel } from "../../components/Ui";
 import { invokeCommand } from "../../ipc/client";
+import { authenticateBiometric, authenticateDeviceCredential, getLockStatus, setLockEnabled, type AppLockStatus } from "../../ipc/lock";
 
 const RELEASES_URL = "https://github.com/rj-cc/ate-anne/releases";
 
@@ -28,6 +29,42 @@ export function MoreScreen({
   onOpenBackup: () => void;
 }) {
   const [releaseNote, setReleaseNote] = useState("");
+  const [lockStatus, setLockStatus] = useState<AppLockStatus | null>(null);
+  const [lockBusy, setLockBusy] = useState(false);
+  const [lockMsg, setLockMsg] = useState("");
+
+  useEffect(() => {
+    const refresh = () => { void getLockStatus().then(setLockStatus).catch(() => {}); };
+    refresh();
+    (window as unknown as { __ateAnneOnForeground?: () => void }).__ateAnneOnForeground = refresh;
+    return () => {
+      (window as unknown as { __ateAnneOnForeground?: () => void }).__ateAnneOnForeground = undefined;
+    };
+  }, []);
+
+  const toggleLock = async () => {
+    if (!lockStatus || lockBusy) return;
+    setLockBusy(true);
+    setLockMsg("");
+    try {
+      const next = !lockStatus.enabled;
+      let auth = await authenticateBiometric();
+      if (!auth.authenticated && lockStatus.hasDeviceCredential) {
+        auth = await authenticateDeviceCredential();
+      }
+      if (!auth.authenticated) {
+        setLockMsg(auth.errorMessage || "Verification cancelled.");
+        return;
+      }
+      const updated = await setLockEnabled(next);
+      setLockStatus(updated);
+      setLockMsg(updated.enabled ? "Fingerprint lock turned on." : "Fingerprint lock turned off.");
+    } catch (e) {
+      setLockMsg(typeof e === "string" ? e : "Could not change fingerprint lock.");
+    } finally {
+      setLockBusy(false);
+    }
+  };
   const checkReleases = async () => {
     setReleaseNote("");
     try {
@@ -106,6 +143,34 @@ export function MoreScreen({
         </button>
       </div>
 
+      {lockStatus && (lockStatus.available || lockStatus.enabled) ? (
+        <>
+          <SectionLabel>Privacy</SectionLabel>
+          <div className="card" style={{ padding: 14 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>Fingerprint lock</div>
+                <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                  Ask for your fingerprint (or phone screen lock) when opening Ate Anne or after 1 minute in the background.
+                </div>
+              </div>
+              <button
+                type="button"
+                className={lockStatus.enabled ? "chip active" : "chip"}
+                disabled={lockBusy}
+                onClick={() => void toggleLock()}
+              >
+                {lockBusy ? "..." : lockStatus.enabled ? "On" : "Off"}
+              </button>
+            </div>
+            <div className="muted" style={{ fontSize: 11, marginTop: 8 }}>
+              Locks the app screen and hides the app switcher preview on this phone. It does not encrypt your database file.
+            </div>
+            {lockMsg ? <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{lockMsg}</div> : null}
+          </div>
+        </>
+      ) : null}
+
       <div style={{ display: "flex", alignItems: "center", gap: 14, margin: "22px 4px 0" }}>
         <img
           src={mascotMain}
@@ -114,7 +179,7 @@ export function MoreScreen({
         />
         <div style={{ flex: 1 }}>
           <BrandLogo height={34} />
-          <div className="muted">Version 1.1.0 · Offline sales and inventory</div>
+          <div className="muted">Version 1.2.0 · Offline sales and inventory</div>
           <button type="button" className="chip" style={{ marginTop: 8 }} onClick={() => void checkReleases()}>
             Check for new releases
           </button>

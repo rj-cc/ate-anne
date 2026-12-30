@@ -30,6 +30,25 @@ impl Database {
         }
         let mut conn = Connection::open(path)?;
         configure_connection(&mut conn)?;
+        // One-time safety copy before upgrading an existing on-disk database.
+        let cur_ver: i64 = conn
+            .query_row("PRAGMA user_version;", [], |row| row.get(0))
+            .unwrap_or(0);
+        if cur_ver > 0 && cur_ver < crate::backup::CURRENT_SCHEMA_VERSION {
+            if let Some(parent) = path.parent() {
+                let bdir = parent.join("backups");
+                let _ = fs::create_dir_all(&bdir);
+                let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                let safety = bdir.join(format!(
+                    "pre-upgrade-v{cur_ver}-to-v{}-{ts}.sqlite",
+                    crate::backup::CURRENT_SCHEMA_VERSION
+                ));
+                if !safety.exists() {
+                    let escaped = safety.to_string_lossy().replace('\'', "''");
+                    let _ = conn.execute_batch(&format!("VACUUM INTO '{escaped}';"));
+                }
+            }
+        }
         run_migrations_with_fk_off(&mut conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),

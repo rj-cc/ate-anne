@@ -185,6 +185,22 @@ fn opening_stock_adds_stock_without_deducting_money_and_void_is_safe() {
             .unwrap();
     assert_eq!(rep.stock_buys_centavos, 0, "opening stock is not spending");
 
+    // Fund Cash so paid stock buy succeeds.
+    e.db.with_conn(|c| {
+        finance::set_starting_balances(
+            c,
+            finance::SetStartingBalancesInput {
+                business_id: e.biz,
+                entries: vec![finance::StartingBalanceEntry {
+                    account_id: e.cash,
+                    amount_centavos: 50_000,
+                }],
+                local_date: None,
+            },
+        )
+    })
+    .unwrap();
+    let cash_before = balance(&e, e.cash);
     // Paid stock buy still deducts.
     stock_in(&e, 10, 30_000, false);
     assert_eq!(balance(&e, e.cash), cash_before - 30_000);
@@ -559,7 +575,7 @@ fn v1_database_migrates_and_v1_backup_restores() {
     let v: i64 = db
         .with_conn(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?))
         .unwrap();
-    assert_eq!(v, 2);
+    assert_eq!(v, backup::CURRENT_SCHEMA_VERSION);
     let fk: i64 = db
         .with_conn(|c| Ok(c.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?))
         .unwrap();
@@ -614,7 +630,7 @@ fn v1_database_migrates_and_v1_backup_restores() {
     let v: i64 = db
         .with_conn(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?))
         .unwrap();
-    assert_eq!(v, 2);
+    assert_eq!(v, backup::CURRENT_SCHEMA_VERSION);
     let rep = db.with_conn(|c| backup::run_integrity_check(c)).unwrap();
     assert!(rep.ok, "{}", rep.summary);
     let _ = reports::get_dashboard_summary;

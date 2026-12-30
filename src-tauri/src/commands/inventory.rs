@@ -126,3 +126,108 @@ pub async fn delete_product(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn create_products_batch(
+    db: State<'_, Database>,
+    input: inventory::CreateProductsBatchInput,
+) -> AppResult<Vec<Product>> {
+    run_db(db, move |conn| {
+        inventory::create_products_batch(conn, input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn export_product_list(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    business_id: i64,
+) -> AppResult<crate::services::import::ExportProductListResult> {
+    let db_ref = db.inner().clone();
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = db_ref.with_conn(|conn| {
+            crate::services::import::export_product_list(conn, &db_ref.data_dir(), business_id)
+        })?;
+        if crate::mobile_bridge::is_android() {
+            let _ = crate::mobile_bridge::save_file_via_saf(
+                &app_clone,
+                &res.file_path,
+                &res.file_name,
+                "application/json",
+                "",
+            );
+        }
+        Ok(res)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Background task failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn preview_import_from_business(
+    db: State<'_, Database>,
+    target_business_id: i64,
+    source_business_id: i64,
+) -> AppResult<crate::services::import::ProductImportPreview> {
+    run_db(db, move |conn| {
+        crate::services::import::preview_import_from_business(
+            conn,
+            target_business_id,
+            source_business_id,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_import_from_file(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    target_business_id: i64,
+    kind: String,
+    file_path: Option<String>,
+) -> AppResult<crate::services::import::ProductImportPreview> {
+    let db_ref = db.inner().clone();
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked_path = match file_path {
+            Some(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
+            _ => {
+                let picked = crate::mobile_bridge::pick_file_via_saf(&app_clone, "*/*")?;
+                if picked.cancelled {
+                    return Err(AppError::Validation("File selection was cancelled.".into()));
+                }
+                std::path::PathBuf::from(
+                    picked
+                        .local_path
+                        .ok_or_else(|| AppError::Validation("No file was selected.".into()))?,
+                )
+            }
+        };
+        let _ = kind;
+        db_ref.with_conn(|conn| {
+            crate::services::import::preview_import_from_any_file(
+                conn,
+                target_business_id,
+                &picked_path,
+            )
+        })
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Background task failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn import_products(
+    db: State<'_, Database>,
+    input: crate::services::import::ImportProductsInput,
+) -> AppResult<crate::services::import::ImportProductsResult> {
+    let db_ref = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::services::import::import_products(&db_ref, input)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Background task failed: {e}")))?
+}

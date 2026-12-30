@@ -8,8 +8,8 @@ use crate::storage::finance::{
 };
 use crate::storage::inventory::{find_product, insert_stock_movement, NewStockMovement};
 use crate::storage::money::{
-    apply_money_entry, reverse_money_entries_for_ref, reverse_stock_movements_for_ref,
-    NewMoneyEntry,
+    apply_money_entry, ensure_sufficient_funds, reverse_money_entries_for_ref,
+    reverse_stock_movements_for_ref, NewMoneyEntry,
 };
 use chrono::{Local, Utc};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -294,6 +294,10 @@ pub fn record_stock_in(
         ));
     }
 
+    if grand_total > 0 && !is_opening {
+        ensure_sufficient_funds(&tx, input.business_id, account_id, grand_total)?;
+    }
+
     tx.execute(
         "INSERT INTO stock_ins (
             business_id, account_id, shipping_centavos, lines_total_centavos, total_centavos,
@@ -476,6 +480,13 @@ pub fn record_expense(
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     ensure_active_biz(&tx, input.business_id)?;
 
+    ensure_sufficient_funds(
+        &tx,
+        input.business_id,
+        input.account_id,
+        input.amount_centavos,
+    )?;
+
     tx.execute(
         "INSERT INTO expenses (
             business_id, category, description, amount_centavos, account_id,
@@ -567,6 +578,15 @@ pub fn record_owner_entry(
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     ensure_active_biz(&tx, input.business_id)?;
+
+    if input.direction == "withdrawal" {
+        ensure_sufficient_funds(
+            &tx,
+            input.business_id,
+            input.account_id,
+            input.amount_centavos,
+        )?;
+    }
 
     tx.execute(
         "INSERT INTO owner_entries (
@@ -673,6 +693,12 @@ pub fn record_transfer(
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     ensure_active_biz(&tx, input.business_id)?;
+
+    let needed = input
+        .amount_centavos
+        .checked_add(fee)
+        .ok_or_else(|| AppError::Validation("Transfer total is too large.".into()))?;
+    ensure_sufficient_funds(&tx, input.business_id, input.from_account_id, needed)?;
 
     tx.execute(
         "INSERT INTO transfers (
@@ -944,4 +970,58 @@ pub fn delete_account(
         account_id,
         outcome: outcome.into(),
     })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartingBalanceEntry {
+    pub account_id: i64,
+    pub amount_centavos: Centavos,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetStartingBalancesInput {
+    pub business_id: i64,
+    pub entries: Vec<StartingBalanceEntry>,
+    pub local_date: Option<String>,
+}
+
+/// Record initial starting money (opening entries) for one or more accounts with no reason required.
+pub fn set_starting_balances(
+    conn: &mut Connection,
+    input: SetStartingBalancesInput,
+) -> AppResult<Vec<Account>> {
+    for e in &input.entries {
+        if e.amount_centavos < 0 {
+            return Err(AppError::Validation(
+                "Starting money cannot be negative.".into(),
+            ));
+        }
+    }
+    let now = Utc::now().to_rfc3339();
+    let local_date = resolve_date(input.local_date);
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_active_biz(&tx, input.business_id)?;
+    for e in &input.entries {
+        if e.amount_centavos == 0 {
+            continue;
+        }
+        apply_money_entry(
+            &tx,
+            &NewMoneyEntry {
+                business_id: input.business_id,
+                account_id: e.account_id,
+                amount_centavos: e.amount_centavos,
+                entry_type: "opening",
+                ref_table: None,
+                ref_id: None,
+                reverses_entry_id: None,
+                occurred_at: &now,
+                local_date: &local_date,
+            },
+        )?;
+    }
+    tx.commit()?;
+    list_accounts(conn, input.business_id)
 }

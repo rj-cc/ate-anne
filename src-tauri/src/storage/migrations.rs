@@ -6,6 +6,7 @@ pub fn migrations() -> Migrations<'static> {
     Migrations::new(vec![
         M::up(include_str!("../../migrations/0001_init.sql")),
         M::up(include_str!("../../migrations/0002_v1_1.sql")).foreign_key_check(),
+        M::up(include_str!("../../migrations/0003_v1_2.sql")).foreign_key_check(),
     ])
 }
 

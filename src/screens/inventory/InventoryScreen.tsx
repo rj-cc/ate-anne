@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import mascotEmpty from "../../assets/mascot-empty-inventory.png";
 import { ErrorBanner, SectionLabel, formatCentavos } from "../../components/Ui";
-import { extractErrorMessage } from "../../ipc/business";
+import { InsufficientFundsSheet } from "../../components/InsufficientFundsSheet";
+import { extractErrorMessage, type Account, type Business } from "../../ipc/business";
+import { extractInsufficientFunds, type InsufficientFundsDetails } from "../../ipc/client";
+import { BatchProductsModal } from "./BatchProductsModal";
+import { ImportProductsModal } from "./ImportProductsModal";
 import {
   createProduct,
+  createProductsBatch,
+  exportProductList,
   getInventoryOverview,
   type InventoryOverview,
   type Product,
@@ -13,11 +19,17 @@ import { ProductFormModal, type ProductFormData } from "./ProductFormModal";
 export function InventoryScreen({
   businessId,
   currency,
+  accounts = [],
+  businesses = [],
+  onAccountsChanged,
   onOpenProduct,
   onOpenStockIn,
 }: {
   businessId: number;
   currency: string;
+  accounts?: Account[];
+  businesses?: Business[];
+  onAccountsChanged?: () => void;
   onOpenProduct: (productId: number) => void;
   onOpenStockIn: () => void;
 }) {
@@ -29,7 +41,11 @@ export function InventoryScreen({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showAdd, setShowAdd] = useState(false);
+  const [showBatch, setShowBatch] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [notice, setNotice] = useState("");
   const [modalError, setModalError] = useState("");
+  const [insufficient, setInsufficient] = useState<{ message: string; details: InsufficientFundsDetails } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,18 +64,59 @@ export function InventoryScreen({
     void load();
   }, [load]);
 
-  const handleCreate = async (data: ProductFormData) => {
+  const handleCreate = async (data: ProductFormData, addAnother: boolean): Promise<boolean> => {
     setBusy(true);
     setModalError("");
+    setNotice("");
     try {
-      const created = await createProduct({ businessId, ...data });
-      setShowAdd(false);
+      if (data.qty && data.qty > 0) {
+        await createProductsBatch({
+          businessId,
+          items: [
+            {
+              name: data.name,
+              defaultPriceCentavos: data.defaultPriceCentavos,
+              sku: data.sku,
+              categoryName: data.categoryName,
+              unit: data.unit,
+              lowStockThreshold: data.lowStockThreshold ?? undefined,
+              notes: data.notes,
+              qty: data.qty,
+              totalCostCentavos: data.totalCostCentavos,
+            },
+          ],
+          stockMode: data.stockMode ?? "opening",
+          accountId: data.accountId,
+        });
+        onAccountsChanged?.();
+      } else {
+        await createProduct({ businessId, ...data });
+      }
+      if (!addAnother) setShowAdd(false);
+      setNotice(`Added "${data.name}".`);
       await load();
-      onOpenProduct(created.id);
+      return true;
     } catch (err) {
-      setModalError(extractErrorMessage(err));
+      const inf = extractInsufficientFunds(err);
+      if (inf) {
+        setInsufficient(inf);
+      } else {
+        setModalError(extractErrorMessage(err));
+      }
+      return false;
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleExportList = async () => {
+    setError("");
+    setNotice("");
+    try {
+      const res = await exportProductList(businessId);
+      setNotice(`Exported ${res.count} product(s) to ${res.fileName}.`);
+    } catch (err) {
+      setError(extractErrorMessage(err));
     }
   };
 
@@ -92,6 +149,18 @@ export function InventoryScreen({
         </button>
       </div>
 
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+        <button type="button" className="chip" onClick={() => setShowBatch(true)}>
+          + Add several
+        </button>
+        <button type="button" className="chip" onClick={() => setShowImport(true)}>
+          Import products
+        </button>
+        <button type="button" className="chip" onClick={() => void handleExportList()}>
+          Export list
+        </button>
+      </div>
+      {notice ? <div className="note-box" style={{ marginTop: 10 }}>{notice}</div> : null}
       <ErrorBanner message={error} />
 
       {overview ? (
@@ -219,7 +288,49 @@ export function InventoryScreen({
           busy={busy}
           error={modalError}
           onCancel={() => setShowAdd(false)}
-          onSubmit={(data) => void handleCreate(data)}
+          accounts={accounts}
+          currency={currency}
+          onSubmit={(data, addAnother) => handleCreate(data, addAnother)}
+        />
+      ) : null}
+      {showBatch ? (
+        <BatchProductsModal
+          businessId={businessId}
+          currency={currency}
+          accounts={accounts}
+          onClose={() => setShowBatch(false)}
+          onAccountsChanged={onAccountsChanged}
+          onSaved={(count) => {
+            setShowBatch(false);
+            setNotice(`Added ${count} product(s).`);
+            void load();
+          }}
+        />
+      ) : null}
+      {showImport ? (
+        <ImportProductsModal
+          businessId={businessId}
+          currency={currency}
+          businesses={businesses}
+          onClose={() => setShowImport(false)}
+          onImported={(impCount, skipCount) => {
+            setShowImport(false);
+            setNotice(`Imported ${impCount} product(s)${skipCount > 0 ? ` (${skipCount} duplicate skipped)` : ""}.`);
+            void load();
+          }}
+        />
+      ) : null}
+      {insufficient ? (
+        <InsufficientFundsSheet
+          businessId={businessId}
+          currency={currency}
+          details={insufficient.details}
+          message={insufficient.message}
+          onClose={() => setInsufficient(null)}
+          onFunded={() => {
+            setInsufficient(null);
+            onAccountsChanged?.();
+          }}
         />
       ) : null}
     </div>

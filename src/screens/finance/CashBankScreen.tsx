@@ -9,19 +9,27 @@ import {
   formatCentavos,
   useSubmitLock,
 } from "../../components/Ui";
+import { CorrectionPreviewBox } from "../../components/CorrectionPreviewBox";
+import { InsufficientFundsSheet } from "../../components/InsufficientFundsSheet";
 import { extractErrorMessage } from "../../ipc/business";
+import { extractInsufficientFunds, type InsufficientFundsDetails } from "../../ipc/client";
+import { correctTransfer, type CorrectionResult } from "../../ipc/corrections";
 import {
   adjustBalance,
   createAccount,
   deleteAccount,
   getCashBankOverview,
+  checkVoidBalanceImpact,
+  recordOwnerEntry,
   recordTransfer,
   voidTransfer,
   type CashBankOverview,
+  type TransferRecord,
+  type VoidBalanceWarning,
 } from "../../ipc/finance";
-import { parseMoneyToCentavos } from "../../ipc/inventory";
+import { centavosToInput, parseMoneyToCentavos } from "../../ipc/inventory";
 
-type ActiveModal = "transfer" | "adjust" | "addAccount" | "deleteAccount" | null;
+type ActiveModal = "transfer" | "adjust" | "addAccount" | "deleteAccount" | "addCapital" | null;
 
 export function CashBankScreen({
   businessId,
@@ -61,6 +69,23 @@ export function CashBankScreen({
   const [acctOpening, setAcctOpening] = useState("");
   const [delAcctId, setDelAcctId] = useState(0);
   const [delNotice, setDelNotice] = useState("");
+  const [capAcctId, setCapAcctId] = useState(0);
+  const [capAmt, setCapAmt] = useState("");
+  const [capNote, setCapNote] = useState("");
+  const [insufficient, setInsufficient] = useState<{ message: string; details: InsufficientFundsDetails } | null>(null);
+  const [editTr, setEditTr] = useState<TransferRecord | null>(null);
+  const [etFrom, setEtFrom] = useState(0);
+  const [etTo, setEtTo] = useState(0);
+  const [etAmt, setEtAmt] = useState("");
+  const [etFee, setEtFee] = useState("");
+  const [etDate, setEtDate] = useState("");
+  const [etNote, setEtNote] = useState("");
+  const [etReason, setEtReason] = useState("");
+  const [etPreview, setEtPreview] = useState<CorrectionResult | null>(null);
+  const [etErr, setEtErr] = useState("");
+  const [etReqId, setEtReqId] = useState("");
+  const [voidTrId, setVoidTrId] = useState<number | null>(null);
+  const [voidTrWarns, setVoidTrWarns] = useState<VoidBalanceWarning[]>([]);
 
   const handleDeleteAccount = async (e: FormEvent) => {
     e.preventDefault();
@@ -131,7 +156,9 @@ export function CashBankScreen({
       await load();
       onMutated();
     } catch (err) {
-      setModalErr(extractErrorMessage(err));
+      const inf = extractInsufficientFunds(err);
+      if (inf) setInsufficient(inf);
+      else setModalErr(extractErrorMessage(err));
     }
     });
   };
@@ -186,25 +213,145 @@ export function CashBankScreen({
     });
   };
 
-  const handleVoidTransfer = async (transferId: number) => {
-    await runLocked(async () => {
-    setError("");
-    try {
-      await voidTransfer(businessId, transferId);
-      await load();
-      onMutated();
-    } catch (err) {
-      setError(extractErrorMessage(err));
-    }
-    });
-  };
 
   if (!overview) return <div className="screen-pad muted">Loading accounts...</div>;
 
   const total = overview.accounts.reduce((s, a) => s + a.balanceCentavos, 0);
 
+  const handleAddCapital = async (e: FormEvent) => {
+    e.preventDefault();
+    setModalErr("");
+    const amt = parseMoneyToCentavos(capAmt);
+    if (amt === null || amt <= 0) { setModalErr("Enter an amount greater than zero."); return; }
+    await runLocked(async () => {
+      try {
+        await recordOwnerEntry({
+          businessId,
+          direction: "contribution",
+          accountId: capAcctId || overview?.accounts[0]?.id || 0,
+          amountCentavos: amt,
+          tag: "capital",
+          note: capNote.trim() || undefined,
+        });
+        setModal(null);
+        await load();
+        onMutated();
+      } catch (err) {
+        setModalErr(extractErrorMessage(err));
+      }
+    });
+  };
+
+  const openCorrectTransfer = (tr: TransferRecord) => {
+    setEditTr(tr);
+    setEtFrom(tr.fromAccountId);
+    setEtTo(tr.toAccountId);
+    setEtAmt(centavosToInput(tr.amountCentavos));
+    setEtFee(tr.feeCentavos > 0 ? centavosToInput(tr.feeCentavos) : "");
+    setEtDate(tr.localDate);
+    setEtNote(tr.note ?? "");
+    setEtReason("");
+    setEtPreview(null);
+    setEtErr("");
+    setEtReqId("tr-" + String(Date.now()) + "-" + String(Math.random()).slice(2, 8));
+  };
+
+  const runCorrectTransfer = async (dryRun: boolean) => {
+    if (!editTr) return;
+    setEtErr("");
+    const amt = parseMoneyToCentavos(etAmt);
+    if (amt === null || amt <= 0) { setEtErr("Enter a transfer amount greater than zero."); return; }
+    let fee = 0;
+    if (etFee.trim() !== "") {
+      const parsedFee = parseMoneyToCentavos(etFee);
+      if (parsedFee === null || parsedFee < 0) { setEtErr("Enter a valid transfer fee (0 or higher)."); return; }
+      fee = parsedFee;
+    }
+    await runLocked(async () => {
+      try {
+        const res = await correctTransfer({
+          businessId,
+          transferId: editTr.id,
+          dryRun,
+          requestId: etReqId,
+          reason: etReason.trim() || undefined,
+          replacement: {
+            businessId,
+            fromAccountId: etFrom,
+            toAccountId: etTo,
+            amountCentavos: amt,
+            feeCentavos: fee,
+            note: etNote.trim() || undefined,
+            localDate: etDate || undefined,
+          },
+        });
+        if (dryRun) {
+          setEtPreview(res);
+        } else {
+          setEditTr(null);
+          await load();
+          onMutated();
+        }
+      } catch (err) {
+        const inf = extractInsufficientFunds(err);
+        if (inf) setInsufficient(inf);
+        else setEtErr(extractErrorMessage(err));
+      }
+    });
+  };
+
+  const openVoidTransfer = async (id: number) => {
+    setVoidTrId(id);
+    setVoidTrWarns([]);
+    try {
+      setVoidTrWarns(await checkVoidBalanceImpact(businessId, "transfers", id));
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const confirmVoidTransfer = async () => {
+    if (voidTrId === null) return;
+    await runLocked(async () => {
+      setError("");
+      try {
+        await voidTransfer(businessId, voidTrId);
+        setVoidTrId(null);
+        await load();
+        onMutated();
+      } catch (err) {
+        setError(extractErrorMessage(err));
+        setVoidTrId(null);
+      }
+    });
+  };
+
+  const negativeAccts = (overview?.accounts ?? []).filter((a) => a.balanceCentavos < 0);
+
   return (
     <div className="screen-pad">
+      {negativeAccts.length > 0 ? (
+        <div className="warn-banner" style={{ marginBottom: 10 }}>
+          <strong>Negative balance:</strong>{" "}
+          {negativeAccts.map((a) => `${a.name} (${formatCentavos(a.balanceCentavos, currency)})`).join(", ")}.
+          Add capital or adjust balance to bring your books up to date.
+        </div>
+      ) : null}
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+        <button
+          type="button"
+          className="chip"
+          onClick={() => {
+            setModalErr("");
+            setCapAmt("");
+            setCapNote("");
+            setCapAcctId(overview?.accounts[0]?.id ?? 0);
+            setModal("addCapital");
+          }}
+        >
+          + Add capital
+        </button>
+      </div>
       <ErrorBanner message={error} />
       {delNotice ? <Note>{delNotice}</Note> : null}
 
@@ -299,7 +446,15 @@ export function CashBankScreen({
                       type="button"
                       className="chip"
                       disabled={busy}
-                      onClick={() => void handleVoidTransfer(t.id)}
+                      onClick={() => openCorrectTransfer(t)}
+                    >
+                      Correct
+                    </button>
+                    <button
+                      type="button"
+                      className="chip"
+                      disabled={busy}
+                      onClick={() => void openVoidTransfer(t.id)}
                     >
                       Void
                     </button>
@@ -513,6 +668,120 @@ export function CashBankScreen({
             </div>
           </form>
         </ModalSheet>
+      ) : null}
+      {modal === "addCapital" && overview ? (
+        <ModalSheet title="Add capital" subtitle="Record money added into a business account." onClose={() => setModal(null)}>
+          <form onSubmit={(e) => void handleAddCapital(e)}>
+            <label className="field-label">
+              Account
+              <select className="field-input" value={capAcctId} onChange={(e) => setCapAcctId(Number(e.target.value))}>
+                {overview.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name} ({formatCentavos(a.balanceCentavos, currency)})</option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label">
+              Amount ({currency})
+              <input className="field-input" inputMode="decimal" value={capAmt} autoFocus onChange={(e) => setCapAmt(e.target.value)} placeholder="0.00" />
+            </label>
+            <label className="field-label">
+              Note (optional)
+              <input className="field-input" value={capNote} onChange={(e) => setCapNote(e.target.value)} placeholder="e.g. Starting cash" />
+            </label>
+            <ErrorBanner message={modalErr} />
+            <div className="row-actions">
+              <button type="button" className="big-btn" disabled={busy} onClick={() => setModal(null)}>Cancel</button>
+              <button type="submit" className="big-btn primary" disabled={busy}>{busy ? "Saving..." : "Save capital"}</button>
+            </div>
+          </form>
+        </ModalSheet>
+      ) : null}
+
+      {editTr && overview ? (
+        <ModalSheet title="Correct transfer" subtitle="Preview balance changes before saving." onClose={() => setEditTr(null)}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
+            <ErrorBanner message={etErr} />
+            <label className="field-label">
+              <span>From account</span>
+              <select className="field-input" value={etFrom} onChange={(e) => { setEtFrom(Number(e.target.value)); setEtPreview(null); }}>
+                {!overview.accounts.some((a) => a.id === etFrom) ? (
+                  <option value={etFrom}>{editTr.fromAccountName} (archived)</option>
+                ) : null}
+                {overview.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </label>
+            <label className="field-label">
+              <span>To account</span>
+              <select className="field-input" value={etTo} onChange={(e) => { setEtTo(Number(e.target.value)); setEtPreview(null); }}>
+                {!overview.accounts.some((a) => a.id === etTo) ? (
+                  <option value={etTo}>{editTr.toAccountName} (archived)</option>
+                ) : null}
+                {overview.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </label>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label className="field-label">
+                <span>Amount ({currency})</span>
+                <input className="field-input" inputMode="decimal" value={etAmt} onChange={(e) => { setEtAmt(e.target.value); setEtPreview(null); }} />
+              </label>
+              <label className="field-label">
+                <span>Fee ({currency})</span>
+                <input className="field-input" inputMode="decimal" value={etFee} onChange={(e) => { setEtFee(e.target.value); setEtPreview(null); }} placeholder="0" />
+              </label>
+            </div>
+            <label className="field-label">
+              <span>Date</span>
+              <input type="date" className="field-input" value={etDate} onChange={(e) => { setEtDate(e.target.value); setEtPreview(null); }} />
+            </label>
+            <label className="field-label">
+              <span>Note</span>
+              <input className="field-input" value={etNote} onChange={(e) => { setEtNote(e.target.value); setEtPreview(null); }} />
+            </label>
+            <label className="field-label">
+              <span>Reason (optional)</span>
+              <input className="field-input" value={etReason} onChange={(e) => setEtReason(e.target.value)} />
+            </label>
+            {etPreview ? <CorrectionPreviewBox preview={etPreview} currency={currency} /> : null}
+            <div className="row-actions">
+              <button type="button" className="big-btn" disabled={busy} onClick={() => setEditTr(null)}>Cancel</button>
+              {!etPreview ? (
+                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrectTransfer(true)}>{busy ? "Checking..." : "Preview changes"}</button>
+              ) : (
+                <button type="button" className="big-btn primary" disabled={busy} onClick={() => void runCorrectTransfer(false)}>{busy ? "Saving..." : "Save correction"}</button>
+              )}
+            </div>
+          </div>
+        </ModalSheet>
+      ) : null}
+
+      {voidTrId !== null ? (
+        <ModalSheet title="Void this transfer?" subtitle="Reverses the transfer and any transfer fee." onClose={() => setVoidTrId(null)}>
+          {voidTrWarns.length > 0 ? (
+            <div className="warn-banner" style={{ marginTop: 10 }}>
+              <strong>Heads up:</strong> Voiding will make{" "}
+              {voidTrWarns.map((w) => `${w.accountName} negative (${formatCentavos(w.afterBalanceCentavos, currency)})`).join(", ")}.
+            </div>
+          ) : null}
+          <div className="row-actions" style={{ marginTop: 14 }}>
+            <button type="button" className="big-btn" disabled={busy} onClick={() => setVoidTrId(null)}>Cancel</button>
+            <button type="button" className="big-btn danger" disabled={busy} onClick={() => void confirmVoidTransfer()}>{busy ? "Voiding..." : "Confirm void"}</button>
+          </div>
+        </ModalSheet>
+      ) : null}
+
+      {insufficient ? (
+        <InsufficientFundsSheet
+          businessId={businessId}
+          currency={currency}
+          details={insufficient.details}
+          message={insufficient.message}
+          onClose={() => setInsufficient(null)}
+          onFunded={() => {
+            setInsufficient(null);
+            void load();
+            onMutated();
+          }}
+        />
       ) : null}
     </div>
   );

@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.0] - 2026-12-30
+### Added
+- **Optional fingerprint lock** on Android (More → Privacy → Fingerprint lock): unlocks via Android BiometricPrompt with automatic phone screen lock (PIN/pattern/password) fallback across API 24–36, re-locks after 1 minute in the background, and hides the app switcher preview. Stored in device-local preferences (never in SQLite backups).
+- **Starting balances & funds checks**: optional starting-balances prompt right after creating a business; structured insufficient-funds guard on purchased stock-in, expenses, owner withdrawals, transfers (amount + fee), and sale *sukli* outflows, with inline **Add capital**, **Use another account**, and **Already owned (opening stock)** recovery without losing the form. Negative-balance warning banners on Dashboard and Cash & Bank, plus warn-only negative-balance alerts before plain voids.
+- **Faster product setup & product import/export**: optional starting quantity & cost (per piece or total, opening or purchase) and **Save & add another** right inside Add product (returning to Inventory list instead of detail); **Add several** atomic batch product creation; **+ New product** inside Stock in; exportable product list (`.ateanne-products.json`) and **Import products** from another business, backup file, or product list file (skipping duplicates by SKU or normalized name, with optional opening stock copy).
+- **Quick Checkout & unfinished-sale guard**: 2-column product tile grid sorted by most frequently sold (paged 40 at a time), sticky bottom Checkout bar, quick cash buttons (Exact, ₱100–₱1,000), collapsible More options (split payments, *sukli* account, discount, sale date, note), **Save & next sale** with share toast, and a **Stay / Keep draft / Discard** dialog when leaving an unfinished sale (with a **Resume unfinished sale** banner on Sales).
+- **Atomic corrections with dry-run preview**: **Correct** flow on posted sales, individual *utang* collections (edit or cancel one payment), stock-ins (metadata/payment-only edits allowed even after stock is sold; unit cost changes blocked on sold stock), expenses, transfers (including automatic transfer-fee expenses), and owner entries. Previews run the exact backend logic in a rolled-back transaction before saving, link original and replacement receipts without double-counting reports, and hide replaced sales by default (with a "Show replaced sales" toggle).
+### Changed
+- Version 1.2.0 (versionCode 1002000). Database schema v3 upgrades v1.0.0 and v1.1.0 databases in place with an automatic pre-upgrade safety copy in `backups/` and backfills `credit_payments.money_entry_id`. v1.0.0 and v1.1.0 backups remain restorable.
+
 ## [1.1.0] - 2026-12-29
 ### Added
 - Opening / initial stock option in Stock in (including multi-product stock in): adds stock and cost without deducting money from any account and without counting as spending. Labeled "Opening stock (no payment)" in details and CSV; excluded from stock-buy spending in reports.

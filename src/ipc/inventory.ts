@@ -167,3 +167,99 @@ export function deleteProduct(
 ): Promise<{ productId: number; outcome: "removed" | "hidden"; remainingStock: number }> {
   return invokeCommand("delete_product", { businessId, productId });
 }
+
+export interface BatchProductItemInput {
+  name: string;
+  defaultPriceCentavos: number;
+  sku?: string;
+  categoryName?: string;
+  unit?: string;
+  lowStockThreshold?: number;
+  notes?: string;
+  qty?: number;
+  totalCostCentavos?: number;
+}
+
+export interface CreateProductsBatchInput {
+  businessId: number;
+  items: BatchProductItemInput[];
+  stockMode?: "opening" | "purchase";
+  accountId?: number;
+  supplierNote?: string;
+  localDate?: string;
+}
+
+export interface ExportProductListResult {
+  fileName: string;
+  filePath: string;
+  count: number;
+}
+
+export interface ImportCandidate {
+  name: string;
+  defaultPriceCentavos: number;
+  sku: string | null;
+  categoryName: string | null;
+  unit: string | null;
+  lowStockThreshold: number | null;
+  notes: string | null;
+  stockQty: number;
+  stockValueCentavos: number;
+  isDuplicate: boolean;
+}
+
+export interface ImportSourceBusiness {
+  businessId: number;
+  businessName: string;
+  products: ImportCandidate[];
+}
+
+export interface ProductImportPreview {
+  sourceLabel: string;
+  businesses: ImportSourceBusiness[];
+}
+
+export interface ImportProductsResult {
+  importedCount: number;
+  skippedCount: number;
+  products: Product[];
+}
+
+export function createProductsBatch(input: CreateProductsBatchInput): Promise<Product[]> {
+  return invokeCommand("create_products_batch", { input });
+}
+
+export function exportProductList(businessId: number): Promise<ExportProductListResult> {
+  return invokeCommand("export_product_list", { businessId });
+}
+
+export function previewImportFromBusiness(
+  targetBusinessId: number,
+  sourceBusinessId: number,
+): Promise<ProductImportPreview> {
+  return invokeCommand("preview_import_from_business", {
+    targetBusinessId,
+    sourceBusinessId,
+  });
+}
+
+export function previewImportFromFile(
+  targetBusinessId: number,
+  kind: "backup" | "list",
+  filePath?: string,
+): Promise<ProductImportPreview> {
+  return invokeCommand("preview_import_from_file", {
+    targetBusinessId,
+    kind,
+    filePath: filePath ?? null,
+  });
+}
+
+export function importProducts(input: {
+  businessId: number;
+  items: Omit<ImportCandidate, "isDuplicate">[];
+  includeStock: boolean;
+  skipDuplicates: boolean;
+}): Promise<ImportProductsResult> {
+  return invokeCommand("import_products", { input });
+}

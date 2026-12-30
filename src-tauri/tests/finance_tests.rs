@@ -185,6 +185,27 @@ fn transfer_with_fee_expenses_and_owner_money() {
     let cash_id = biz.accounts.iter().find(|a| a.name == "Cash").unwrap().id;
     let gcash_id = biz.accounts.iter().find(|a| a.name == "GCash").unwrap().id;
 
+    db.with_conn(|c| {
+        ate_anne_lib::services::finance::set_starting_balances(
+            c,
+            ate_anne_lib::services::finance::SetStartingBalancesInput {
+                business_id: biz.business.id,
+                entries: vec![
+                    ate_anne_lib::services::finance::StartingBalanceEntry {
+                        account_id: gcash_id,
+                        amount_centavos: 200_000,
+                    },
+                    ate_anne_lib::services::finance::StartingBalanceEntry {
+                        account_id: cash_id,
+                        amount_centavos: 100_000,
+                    },
+                ],
+                local_date: Some("2026-12-29".into()),
+            },
+        )
+    })
+    .unwrap();
+
     // Transfer ₱1,000 from GCash to Cash with ₱15 fee
     let tr = db
         .with_conn(|c| {
@@ -210,7 +231,7 @@ fn transfer_with_fee_expenses_and_owner_money() {
             .find(|a| a.id == gcash_id)
             .unwrap()
             .balance_centavos,
-        -101_500
+        98_500
     );
     assert_eq!(
         accts
@@ -218,7 +239,7 @@ fn transfer_with_fee_expenses_and_owner_money() {
             .find(|a| a.id == cash_id)
             .unwrap()
             .balance_centavos,
-        100_000
+        200_000
     );
 
     // Fee was recorded as a transfer_fee expense
@@ -244,7 +265,7 @@ fn transfer_with_fee_expenses_and_owner_money() {
             .find(|a| a.id == gcash_id)
             .unwrap()
             .balance_centavos,
-        0
+        200_000
     );
     assert_eq!(
         accts2
@@ -252,7 +273,7 @@ fn transfer_with_fee_expenses_and_owner_money() {
             .find(|a| a.id == cash_id)
             .unwrap()
             .balance_centavos,
-        0
+        100_000
     );
     let exps2 = db
         .with_conn(|c| list_expenses(c, biz.business.id, 50))

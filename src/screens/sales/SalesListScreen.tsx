@@ -6,12 +6,14 @@ import { getSalesList, type SaleSummary } from "../../ipc/sales";
 export function SalesListScreen({
   businessId,
   currency,
+  draftItemCount = 0,
   onNewSale,
   onOpenPending,
   onOpenSale,
 }: {
   businessId: number;
   currency: string;
+  draftItemCount?: number;
   onNewSale: () => void;
   onOpenPending: () => void;
   onOpenSale: (saleId: number) => void;
@@ -21,6 +23,7 @@ export function SalesListScreen({
   const [hasMore, setHasMore] = useState(false);
   const [search, setSearch] = useState("");
   const [month, setMonth] = useState("");
+  const [includeReplaced, setIncludeReplaced] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -29,7 +32,7 @@ export function SalesListScreen({
       setLoading(true);
       setError("");
       try {
-        const res = await getSalesList(businessId, { search, month, limit: 40, offset });
+        const res = await getSalesList(businessId, { search, month, limit: 40, offset, includeReplaced });
         setSales((prev) => (append ? [...prev, ...res.sales] : res.sales));
         setMonths(res.months);
         setHasMore(res.hasMore);
@@ -56,8 +59,27 @@ export function SalesListScreen({
       </button>
 
       <ErrorBanner message={error} />
+      {draftItemCount > 0 ? (
+        <button
+          type="button"
+          className="warn-banner"
+          style={{ width: "100%", textAlign: "left", cursor: "pointer" }}
+          onClick={onNewSale}
+        >
+          <strong>Resume unfinished sale</strong> ({draftItemCount} item{draftItemCount === 1 ? "" : "s"} saved in draft) ›
+        </button>
+      ) : null}
 
-      <div style={{ marginTop: 12 }}>
+      <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+        <button
+          type="button"
+          className={includeReplaced ? "chip active" : "chip"}
+          onClick={() => setIncludeReplaced((v) => !v)}
+        >
+          {includeReplaced ? "Showing replaced sales" : "Show replaced sales"}
+        </button>
+      </div>
+      <div style={{ marginTop: 10 }}>
         <input
           className="field-input"
           type="search"
@@ -109,7 +131,7 @@ export function SalesListScreen({
             >
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 600 }}>
-                  #{s.receiptNo} · {s.itemsPreview || String(s.itemCount) + " item(s)"}
+                  #{s.receiptNo}{s.correctedFromReceiptNo ? ` · corrected from #${s.correctedFromReceiptNo}` : ""}{s.replacedByReceiptNo ? ` · replaced by #${s.replacedByReceiptNo}` : ""} · {s.itemsPreview || String(s.itemCount) + " item(s)"}
                 </div>
                 <div className="muted">
                   {s.localDate}
